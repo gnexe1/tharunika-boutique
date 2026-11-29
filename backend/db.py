@@ -10,13 +10,17 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_INIT_LOCK = threading.Lock()
+_DB_READY = False
 
 
 def _resolve_db_path() -> Path:
@@ -42,7 +46,33 @@ def _get_database_url() -> str:
     url = os.environ.get("DATABASE_URL", "").strip()
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
+    deployed = (
+        os.environ.get("APP_ENV", "").strip().lower() == "production"
+        or any(os.environ.get(key) for key in ("VERCEL", "RENDER", "RAILWAY_ENVIRONMENT"))
+    )
+    if deployed and url.startswith("postgresql://"):
+        parts = urlsplit(url)
+        options = dict(parse_qsl(parts.query, keep_blank_values=True))
+        if options.get("sslmode", "").lower() not in {"require", "verify-ca", "verify-full"}:
+            raise RuntimeError("Production DATABASE_URL must require TLS with sslmode=require or stronger.")
     return url
+
+
+def validate_production_config() -> None:
+    is_production = (
+        os.environ.get("APP_ENV", "").strip().lower() == "production"
+        or any(os.environ.get(key) for key in ("VERCEL", "RENDER", "RAILWAY_ENVIRONMENT"))
+    )
+    if not is_production:
+        return
+    required = ("ADMIN_EMAIL", "ADMIN_PASSWORD", "DATABASE_URL", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET")
+    missing = [key for key in required if not os.environ.get(key, "").strip()]
+    if missing:
+        raise RuntimeError("Missing required production configuration: " + ", ".join(missing))
+    if len(os.environ["ADMIN_PASSWORD"].strip()) < 16:
+        raise RuntimeError("Production ADMIN_PASSWORD must be at least 16 characters.")
+    if not _get_database_url().startswith("postgresql://"):
+        raise RuntimeError("Production DATABASE_URL must use PostgreSQL.")
 
 
 def is_postgres() -> bool:
@@ -297,7 +327,9 @@ COUPONS: dict[str, dict[str, Any]] = {
 }
 
 
-def init_db() -> None:
+def _initialize_db() -> None:
+    validate_production_config()
+
     pk = "SERIAL PRIMARY KEY" if is_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
     statements = [
         f"""
@@ -341,8 +373,10 @@ def init_db() -> None:
             payment_method TEXT NOT NULL,
             payment_status TEXT NOT NULL DEFAULT 'PENDING',
             order_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+            stock_deducted INTEGER NOT NULL DEFAULT 0,
             razorpay_order_id TEXT NOT NULL DEFAULT '',
             razorpay_payment_id TEXT NOT NULL DEFAULT '',
+            tracking_token_hash TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         )
         """,
@@ -394,10 +428,10 @@ def init_db() -> None:
         """,
         """
         CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY,
+            token_hash TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL,
-            role TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
         """,
@@ -407,21 +441,47 @@ def init_db() -> None:
         for stmt in statements:
             conn.execute(stmt)
 
+        order_columns = {column[0] for column in conn.execute("SELECT * FROM orders LIMIT 0").description}
+        if "stock_deducted" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "UPDATE orders SET stock_deducted = 1 WHERE payment_method = 'COD' OR payment_status = 'PAID'"
+            )
+            order_columns.add("stock_deducted")
+        if "tracking_token_hash" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN tracking_token_hash TEXT NOT NULL DEFAULT ''")
+
+        session_columns = {column[0] for column in conn.execute("SELECT * FROM sessions LIMIT 0").description}
+        if "token_hash" not in session_columns or "expires_at" not in session_columns:
+            # Invalidate legacy plaintext sessions during the one-time schema migration.
+            conn.execute("DROP TABLE sessions")
+            conn.execute(
+                """
+                CREATE TABLE sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """
+            )
+
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
                 (k, v),
             )
 
-        admin_email = (
-            os.environ.get("ADMIN_EMAIL", "gokkulnath9120@gmail.com").strip().lower()
-            or "gokkulnath9120@gmail.com"
-        )
+        admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
         explicit_admin_pw = os.environ.get("ADMIN_PASSWORD", "").strip()
-        admin_password = (
-            explicit_admin_pw
-            or os.environ.get("ADMIN_PASSCODE", "tharunika2026").strip()
-            or "tharunika2026"
+        if not admin_email or not explicit_admin_pw:
+            raise RuntimeError("Set ADMIN_EMAIL and ADMIN_PASSWORD before starting the application.")
+        if "@" not in admin_email or len(explicit_admin_pw) < 12:
+            raise RuntimeError("ADMIN_EMAIL must be valid and ADMIN_PASSWORD must be at least 12 characters.")
+        conn.execute(
+            "UPDATE users SET role = 'user' WHERE role = 'admin' AND LOWER(email) <> LOWER(?)",
+            (admin_email,),
         )
         existing_admin = conn.fetchone(
             "SELECT id, role, password_hash FROM users WHERE LOWER(email) = LOWER(?)",
@@ -431,13 +491,13 @@ def init_db() -> None:
             now = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
-                ("Tharunika Admin", admin_email, "9876543210", hash_password(admin_password), now),
+                ("Tharunika Admin", admin_email, "", hash_password(explicit_admin_pw), now),
             )
         else:
             if existing_admin["role"] != "admin":
                 conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing_admin["id"],))
-                conn.execute("UPDATE sessions SET role = 'admin' WHERE user_id = ?", (existing_admin["id"],))
             if explicit_admin_pw and not verify_password(explicit_admin_pw, existing_admin["password_hash"]):
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (existing_admin["id"],))
                 conn.execute(
                     "UPDATE users SET password_hash = ? WHERE id = ?",
                     (hash_password(explicit_admin_pw), existing_admin["id"]),
@@ -490,6 +550,16 @@ def init_db() -> None:
                     )
 
 
+def init_db() -> None:
+    global _DB_READY
+    if _DB_READY:
+        return
+    with _INIT_LOCK:
+        if not _DB_READY:
+            _initialize_db()
+            _DB_READY = True
+
+
 def _serialize_product(row: dict[str, Any]) -> dict[str, Any]:
     data = dict(row)
     try:
@@ -502,6 +572,8 @@ def _serialize_product(row: dict[str, Any]) -> dict[str, Any]:
 
 def _serialize_order(row: dict[str, Any]) -> dict[str, Any]:
     data = dict(row)
+    data.pop("tracking_token_hash", None)
+    data.pop("stock_deducted", None)
     try:
         data["items"] = json.loads(data.pop("items_json", "[]"))
     except json.JSONDecodeError:
@@ -685,9 +757,9 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 order_number, customer_name, customer_email, customer_phone,
                 address_line, city, state, pincode, items_json,
                 subtotal, discount, coupon_code, shipping_fee, tax_amount, total_amount,
-                payment_method, payment_status, order_status,
-                razorpay_order_id, razorpay_payment_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                payment_method, payment_status, order_status, stock_deducted,
+                razorpay_order_id, razorpay_payment_id, tracking_token_hash, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING *
             """,
             (
@@ -709,32 +781,28 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 order_data["payment_method"],
                 order_data["payment_status"],
                 order_data["order_status"],
+                1 if order_data["payment_method"] == "COD" else 0,
                 order_data.get("razorpay_order_id", ""),
                 order_data.get("razorpay_payment_id", ""),
+                hashlib.sha256(order_data["tracking_token"].encode("utf-8")).hexdigest(),
                 now,
             ),
         )
+        if order_data["payment_method"] == "COD":
+            _decrement_stock_in_transaction(conn, order_data["items"])
     assert row is not None
     return _serialize_order(row)
 
 
-def decrement_stock(items: list[dict[str, Any]]) -> None:
-    with get_db() as conn:
-        for item in items:
-            qty = int(item["quantity"])
-            conn.execute(
-                "UPDATE products SET stock = CASE WHEN stock > ? THEN stock - ? ELSE 0 END WHERE id = ?",
-                (qty, qty, int(item["product_id"])),
-            )
-
-
-def restore_stock(items: list[dict[str, Any]]) -> None:
-    with get_db() as conn:
-        for item in items:
-            conn.execute(
-                "UPDATE products SET stock = stock + ? WHERE id = ?",
-                (int(item["quantity"]), int(item["product_id"])),
-            )
+def _decrement_stock_in_transaction(conn: _DBSession, items: list[dict[str, Any]]) -> None:
+    for item in items:
+        qty = int(item["quantity"])
+        cur = conn.execute(
+            "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+            (qty, int(item["product_id"]), qty),
+        )
+        if cur.rowcount == 0:
+            raise ValueError("Stock changed during checkout. Please refresh your bag and try again.")
 
 
 def mark_order_paid(
@@ -748,22 +816,24 @@ def mark_order_paid(
             return None
 
         order = _serialize_order(row)
-        was_pending = order["payment_status"] != "PAID"
+        stock_already_deducted = bool(row["stock_deducted"])
+        if order["payment_status"] == "PAID":
+            return order
 
-        conn.execute(
+        updated = conn.execute(
             """
             UPDATE orders
             SET payment_status = 'PAID',
                 order_status = 'PENDING_APPROVAL',
                 razorpay_order_id = ?,
-                razorpay_payment_id = ?
-            WHERE order_number = ?
+                razorpay_payment_id = ?,
+                stock_deducted = 1
+            WHERE order_number = ? AND payment_status <> 'PAID'
             """,
             (razorpay_order_id, razorpay_payment_id, order_number),
         )
-
-    if was_pending:
-        decrement_stock(order["items"])
+        if updated.rowcount > 0 and not stock_already_deducted:
+            _decrement_stock_in_transaction(conn, order["items"])
 
     return find_order_by_number(order_number)
 
@@ -777,21 +847,20 @@ def find_order_by_number(order_number: str) -> dict[str, Any] | None:
     return _serialize_order(row) if row else None
 
 
-def track_orders(query: str) -> list[dict[str, Any]]:
+def track_orders(query: str, tracking_token: str) -> list[dict[str, Any]]:
     cleaned = query.strip()
-    if not cleaned:
+    if not cleaned or not tracking_token:
         return []
+    token_hash = hashlib.sha256(tracking_token.encode("utf-8")).hexdigest()
     with get_db() as conn:
         rows = conn.fetchall(
             """
             SELECT * FROM orders
-            WHERE UPPER(order_number) = UPPER(?)
-               OR LOWER(customer_email) = LOWER(?)
-               OR customer_phone = ?
+            WHERE UPPER(order_number) = UPPER(?) AND tracking_token_hash = ?
             ORDER BY id DESC
-            LIMIT 10
+            LIMIT 1
             """,
-            (cleaned, cleaned, cleaned),
+            (cleaned, token_hash),
         )
     return [_serialize_order(r) for r in rows]
 
@@ -808,18 +877,25 @@ def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | 
     if status_upper not in allowed:
         raise ValueError(f"Invalid status. Allowed: {', '.join(sorted(allowed))}")
 
-    existing = find_order_by_number(order_number)
-    if not existing:
-        return None
-
     with get_db() as conn:
-        conn.execute(
-            "UPDATE orders SET order_status = ? WHERE UPPER(order_number) = UPPER(?)",
-            (status_upper, order_number.strip()),
+        existing_row = conn.fetchone(
+            "SELECT * FROM orders WHERE UPPER(order_number) = UPPER(?)",
+            (order_number.strip(),),
         )
-
-    if status_upper == "CANCELLED" and existing["order_status"] != "CANCELLED":
-        restore_stock(existing["items"])
+        if not existing_row:
+            return None
+        existing = _serialize_order(existing_row)
+        stock_was_deducted = bool(existing_row["stock_deducted"])
+        updated = conn.execute(
+            "UPDATE orders SET order_status = ?, stock_deducted = CASE WHEN ? = 'CANCELLED' THEN 0 ELSE stock_deducted END WHERE UPPER(order_number) = UPPER(?) AND order_status <> ?",
+            (status_upper, status_upper, order_number.strip(), status_upper),
+        )
+        if updated.rowcount and status_upper == "CANCELLED" and existing["order_status"] != "CANCELLED" and stock_was_deducted:
+            for item in existing["items"]:
+                conn.execute(
+                    "UPDATE products SET stock = stock + ? WHERE id = ?",
+                    (int(item["quantity"]), int(item["product_id"])),
+                )
 
     return find_order_by_number(order_number)
 
@@ -875,13 +951,16 @@ def list_subscribers() -> list[dict[str, Any]]:
 
 
 def save_uploaded_image(filename: str, data_url: str) -> str:
-    match = re.match(r"^data:image/(png|jpeg|jpg|webp|svg\+xml);base64,(.+)$", data_url.strip(), re.DOTALL)
+    match = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$", data_url.strip(), re.DOTALL)
     if not match:
-        raise ValueError("Please upload a valid PNG, JPG, WEBP, or SVG image.")
+        raise ValueError("Please upload a valid PNG, JPG, or WEBP image.")
 
     mime_ext = match.group(1)
-    ext = "jpg" if mime_ext == "jpeg" else ("svg" if mime_ext == "svg+xml" else mime_ext)
-    raw_bytes = base64.b64decode(match.group(2))
+    ext = "jpg" if mime_ext in {"jpeg", "jpg"} else mime_ext
+    try:
+        raw_bytes = base64.b64decode(match.group(2), validate=True)
+    except ValueError as exc:
+        raise ValueError("Image data is not valid base64.") from exc
     if len(raw_bytes) > 5 * 1024 * 1024:
         raise ValueError("Image must be smaller than 5 MB.")
 
@@ -943,10 +1022,12 @@ def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
 def create_session(user: dict[str, Any]) -> str:
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc).isoformat()
+    expires = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO sessions (token, user_id, role, created_at) VALUES (?, ?, ?, ?)",
-            (token, int(user["id"]), str(user["role"]), now),
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token_hash, int(user["id"]), now, expires),
         )
     return token
 
@@ -955,33 +1036,21 @@ def get_user_by_token(token: str) -> dict[str, Any] | None:
     cleaned = token.strip()
     if not cleaned:
         return None
+    token_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
     with get_db() as conn:
         row = conn.fetchone(
             """
             SELECT u.* FROM sessions s
             JOIN users u ON u.id = s.user_id
-            WHERE s.token = ?
+            WHERE s.token_hash = ? AND s.expires_at > ?
             """,
-            (cleaned,),
+            (token_hash, now),
         )
     return _public_user(row) if row else None
 
 
 def delete_session(token: str) -> None:
     with get_db() as conn:
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token.strip(),))
-
-
-def list_orders_for_user(email: str, phone: str = "") -> list[dict[str, Any]]:
-    with get_db() as conn:
-        if phone.strip():
-            rows = conn.fetchall(
-                "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) OR customer_phone = ? ORDER BY id DESC LIMIT 30",
-                (email.strip(), phone.strip()),
-            )
-        else:
-            rows = conn.fetchall(
-                "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) ORDER BY id DESC LIMIT 30",
-                (email.strip(),),
-            )
-    return [_serialize_order(r) for r in rows]
+        token_hash = hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))

@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  try {
+    localStorage.removeItem("tharunika_auth_token");
+  } catch {
+    // Storage may be disabled by the browser.
+  }
+
   const state = {
     config: {
       store_name: "THARUNIKA",
@@ -21,7 +27,7 @@
     couponCode: "",
     quote: null,
     pendingDemoOrder: null,
-    authToken: localStorage.getItem("tharunika_auth_token") || "",
+    authToken: sessionStorage.getItem("tharunika_auth_token") || "",
     currentUser: null,
   };
 
@@ -166,7 +172,7 @@
     } catch {
       state.authToken = "";
       state.currentUser = null;
-      localStorage.removeItem("tharunika_auth_token");
+      sessionStorage.removeItem("tharunika_auth_token");
       showStorefrontPage();
     }
   }
@@ -187,7 +193,7 @@
       });
       state.authToken = res.token;
       state.currentUser = res.user;
-      localStorage.setItem("tharunika_auth_token", res.token);
+      sessionStorage.setItem("tharunika_auth_token", res.token);
       form.reset();
       closeModal("authModal");
 
@@ -221,7 +227,7 @@
       });
       state.authToken = res.token;
       state.currentUser = res.user;
-      localStorage.setItem("tharunika_auth_token", res.token);
+      sessionStorage.setItem("tharunika_auth_token", res.token);
       form.reset();
       closeModal("authModal");
       showStorefrontPage();
@@ -241,7 +247,7 @@
     }
     state.authToken = "";
     state.currentUser = null;
-    localStorage.removeItem("tharunika_auth_token");
+    sessionStorage.removeItem("tharunika_auth_token");
     closeModal("accountModal");
     showStorefrontPage();
     showToast("Signed out.");
@@ -253,32 +259,7 @@
     const listEl = document.getElementById("myOrdersList");
     listEl.innerHTML = `<p style="color:var(--ink-muted)">Loading your orders...</p>`;
     openModal("accountModal");
-    try {
-      const res = await api("/api/orders/my", { headers: authHeaders() });
-      if (!res.orders.length) {
-        listEl.innerHTML = `<div class="empty-state">You haven't placed any orders yet.</div>`;
-        return;
-      }
-      listEl.innerHTML = res.orders
-        .map(
-          (o) => `
-          <div class="order-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <strong>${escapeHtml(o.order_number)}</strong>
-              <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(o.order_status)}</span>
-            </div>
-            <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
-              ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
-            </div>
-            <div style="font-size:0.82rem;color:var(--ink-muted);margin-top:6px">
-              ${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) × ${i.quantity}`).join(", ")}
-            </div>
-          </div>`
-        )
-        .join("");
-    } catch (err) {
-      listEl.innerHTML = `<p class="error-msg">${escapeHtml(err.message)}</p>`;
-    }
+    listEl.innerHTML = `<div class="empty-state">Use the order ID and private tracking code from your receipt to check delivery progress.</div>`;
   }
 
   // ---------- Store Config & Live Branding ----------
@@ -767,7 +748,7 @@
       });
 
       if (!res.payment_required) {
-        completeOrderSuccess(res.order);
+        completeOrderSuccess(res.order, res.order.tracking_token);
         return;
       }
 
@@ -814,7 +795,7 @@
               razorpay_signature: response.razorpay_signature,
             }),
           });
-          completeOrderSuccess(verified.order);
+          completeOrderSuccess(verified.order, order.tracking_token);
         } catch (err) {
           document.getElementById("checkoutError").textContent = err.message;
         }
@@ -841,7 +822,7 @@
       });
       state.pendingDemoOrder = null;
       closeModal("demoPayModal");
-      completeOrderSuccess(verified.order);
+      completeOrderSuccess(verified.order, order.tracking_token);
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -863,7 +844,7 @@
     return map[status] || status;
   }
 
-  function completeOrderSuccess(order) {
+  function completeOrderSuccess(order, trackingToken = order.tracking_token) {
     state.cart = [];
     state.couponCode = "";
     saveStorage("tharunika_cart", []);
@@ -877,6 +858,7 @@
         <span class="status-pill PENDING_APPROVAL" style="font-size:0.82rem;padding:6px 14px">Pending Admin Approval</span>
         <h3 id="cfTitle" style="margin-top:10px">Order Sent, ${escapeHtml(order.customer_name)}!</h3>
         <p class="modal-sub" style="margin-bottom:6px">Your order <strong>${escapeHtml(order.order_number)}</strong> has been received by our boutique admin and is awaiting confirmation.</p>
+        <p class="modal-sub" style="margin-bottom:6px">Save this private tracking code: <strong>${escapeHtml(trackingToken || "")}</strong></p>
         ${order.razorpay_payment_id ? `<small style="color:var(--ink-muted)">Payment Reference: ${escapeHtml(order.razorpay_payment_id)}</small>` : ""}
       </div>
       <div class="order-card">
@@ -907,11 +889,16 @@
   async function handleTrackSubmit(event) {
     event.preventDefault();
     const q = document.getElementById("trackQueryInput").value.trim();
+    const trackingToken = document.getElementById("trackingTokenInput").value.trim();
     const box = document.getElementById("trackResults");
     if (!q) return;
     box.innerHTML = `<p style="color:var(--ink-muted)">Searching orders...</p>`;
     try {
-      const res = await api(`/api/orders/track?q=${encodeURIComponent(q)}`);
+      const res = await api("/api/orders/track", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ order_number: q, tracking_token: trackingToken }),
+      });
       if (!res.orders.length) {
         box.innerHTML = `<div class="empty-state">No orders found for "${escapeHtml(q)}".</div>`;
         return;
@@ -934,7 +921,7 @@
                 <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span>
               </div>
               <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
-                ${escapeHtml(o.customer_name)} &bull; ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
+                ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
               </div>
               ${
                 o.order_status === "CANCELLED"

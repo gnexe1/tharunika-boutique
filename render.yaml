@@ -5,12 +5,14 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: python3 server.py
     envVars:
+      - key: APP_ENV
+        value: production
       - key: PORT
         value: "10000"
       - key: DATABASE_URL
         sync: false
       - key: ADMIN_EMAIL
-        value: "gokkulnath9120@gmail.com"
+        sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: RAZORPAY_KEY_ID

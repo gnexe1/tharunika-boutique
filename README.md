@@ -1,66 +1,41 @@
-# Tharunika — Exclusive Women's Boutique
+# Tharunika — Women's Boutique
 
-A complete, zero-dependency full-stack e-commerce website exclusively for women's dresses (Sarees, Lehengas, Kurtis & Sets, Evening Gowns, and Western Dresses), built with Python 3, SQLite, Razorpay Payment Gateway integration, and a responsive storefront + Admin Studio.
+A small storefront and REST API built with Python, SQLite for local development, PostgreSQL for hosted deployments, and Razorpay for production payments.
 
-## Features Included
+## Local development
 
-- **Women's Exclusive Storefront**: Search, category filter, size filter (`XS`–`XXL`, `Free Size`), price sorting, wishlist, and interactive Women's Size Guide.
-- **Shopping Bag & Coupons**: Persistent shopping bag with quantity controls, automatic free shipping above ₹2,999, 5% GST calculation, and coupon codes (`THARUNIKA10`, `WELCOME15`, `FESTIVE500`).
-- **Razorpay Payment Gateway + COD**:
-  - Server-side Razorpay order creation (`POST /api/payments/create-order`) and HMAC-SHA256 payment signature verification (`POST /api/payments/verify`).
-  - Runs out-of-the-box in **Interactive Razorpay Test Mode** when `.env` keys are blank, and switches automatically to **Live Razorpay Checkout** (UPI, Cards, Net Banking) as soon as you add your keys.
-  - Supports **Cash on Delivery (COD)** with automatic inventory updates.
-- **Order Confirmation & Tracking**: Printable order receipt and self-service **Track Your Order** lookup by Order ID, email, or phone number.
-- **Admin Studio** (default passcode: `tharunika2026`): Add new dresses, swap product images/prices/stock, remove items, and update customer order statuses (`PLACED` → `CONFIRMED` → `PACKED` → `SHIPPED` → `DELIVERED`).
+1. Copy `.env.example` to `.env` and set a unique `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters for local use). Keep `.env` private.
+2. Leave `APP_ENV=development` and the database URL blank to use local SQLite and the local payment simulator.
+3. Run `python3 server.py` and open `http://localhost:8000`.
 
----
+The payment simulator is available only in development and test environments. It is disabled on Render, Vercel, Railway, and whenever `APP_ENV=production`.
 
-## 1. Run Locally (Zero Installs Required)
+## Production configuration
 
-```bash
-cd /Users/gnexe/Projects/tharunika
-python3 server.py
-```
+Configure these values in the hosting provider's secret settings; do not commit them:
 
-Open **http://localhost:8000** in your browser.
+- `APP_ENV=production`
+- `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD` of at least 16 characters
+- `DATABASE_URL` for PostgreSQL, with TLS enabled (`sslmode=require` or stronger)
+- `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` for the live account
 
----
+Production startup fails when a required value is missing. Order tracking uses the order ID and private tracking code shown on the receipt. The tracking code is stored as a hash and the tracking response omits address and contact details.
 
-## 2. Connect Live Razorpay Payment Gateway
+### Render
 
-1. Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-2. Sign in to the [Razorpay Dashboard](https://dashboard.razorpay.com/app/keys), generate your **Key ID** and **Key Secret** (Test or Live mode), and paste them into `.env`:
-   ```env
-   ADMIN_PASSCODE=choose-a-strong-passcode
-   RAZORPAY_KEY_ID=rzp_live_xxxxxxxxxxxx
-   RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxx
-   ```
-3. Restart `python3 server.py`. The checkout will automatically launch the official Razorpay popup for UPI, Cards, and Net Banking.
+Create the service from `render.yaml`, then set the secret values above in Render. The database URL must point to persistent PostgreSQL; local SQLite storage is not persistent hosting storage.
 
----
+### Docker
 
-## 3. Customize Brand Name, Products & Images Later
+The image copies only the application, backend, public assets, and dependency manifest. `.dockerignore` excludes local data, credentials, Git metadata, and generated files. Provide production secrets at runtime.
 
-- **Change Products & Photos (No Code)**: Click **Admin** in the top navigation bar, unlock with your passcode, and add/edit dresses or paste any image URL (or drop `.jpg`/`.png` files into `public/assets/` and reference them as `/assets/your-photo.jpg`).
-- **Change Store Name & Tagline**: Update `THARUNIKA` in `public/index.html`, `backend/app.py`, and `public/app.js`.
+### Vercel
 
----
+Configure the same production environment values in Vercel. Use a persistent PostgreSQL database; serverless local storage is ephemeral.
 
-## 4. Hosting & Going Live
+## Account and order security
 
-### Option A: Render (Recommended — Keeps SQLite Database Persistent)
-1. Push this folder to a GitHub repository.
-2. In [Render](https://render.com), click **New + → Blueprint** and select your repo (it reads `render.yaml` automatically).
-3. Add `ADMIN_PASSCODE`, `RAZORPAY_KEY_ID`, and `RAZORPAY_KEY_SECRET` in Environment Variables.
-4. Connect your custom domain under **Settings → Custom Domains**.
-
-### Option B: Railway / Fly.io
-- Push to GitHub and deploy directly using the included `Procfile` or `Dockerfile`.
-
-### Option C: Vercel
-- Run `vercel` in this folder or import the GitHub repo in [Vercel](https://vercel.com) (`vercel.json` + `api/index.py` are preconfigured). Note: Vercel serverless storage in `/tmp` is ephemeral; for permanent production order storage on Vercel, connect a managed database (such as Turso/PostgreSQL) or use Render/Railway.
-# tharunika-boutique
-# tharunika-boutique
+- Admin access uses the unified sign-in flow. There is no shared passcode endpoint.
+- Session tokens are stored in the browser session and hashed in the database. Sessions expire after 12 hours; legacy sessions are revoked during migration.
+- Public forms, authentication, payment creation, and order tracking have request limits. Configure an edge or proxy rate limit as well for deployments with multiple instances.
+- Order lookups accept an order ID and high-entropy tracking code in a POST body. Account pages do not list orders; customers use the receipt code to track them.

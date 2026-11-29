@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import threading
+import time
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs
@@ -23,10 +25,6 @@ PHONE_RE = re.compile(r"^[6-9]\d{9}$")
 PINCODE_RE = re.compile(r"^\d{6}$")
 
 
-def get_admin_passcode() -> str:
-    return os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSCODE", "tharunika2026")).strip() or "tharunika2026"
-
-
 def _extract_bearer_token(headers: dict[str, str]) -> str:
     auth = headers.get("authorization", "").strip()
     if auth.lower().startswith("bearer "):
@@ -41,16 +39,51 @@ def _get_current_user(headers: dict[str, str]) -> dict[str, Any] | None:
 
 def _is_admin(headers: dict[str, str]) -> bool:
     user = _get_current_user(headers)
-    if user and user.get("role") == "admin":
-        return True
-    provided = headers.get("x-admin-passcode", "").strip()
-    return bool(provided) and secrets.compare_digest(provided, get_admin_passcode())
+    return bool(user and user.get("role") == "admin")
 
 
 def _generate_order_number() -> str:
     year = datetime.now().year
-    token = secrets.token_hex(3).upper()
+    token = secrets.token_hex(16).upper()
     return f"THK-{year}-{token}"
+
+
+_RATE_LOCK = threading.Lock()
+_RATE_EVENTS: dict[tuple[str, str], list[float]] = {}
+_RATE_POLICIES = {
+    "/api/auth/login": (10, 60),
+    "/api/auth/register": (5, 60),
+    "/api/contact": (5, 60),
+    "/api/newsletter": (5, 60),
+    "/api/orders/track": (20, 60),
+    "/api/payments/create-order": (10, 60),
+    "/api/payments/verify": (20, 60),
+    "/api/cart/quote": (30, 60),
+}
+
+
+def _rate_limited(path: str, headers: dict[str, str]) -> bool:
+    policy = _RATE_POLICIES.get(path)
+    if not policy and path.startswith("/api/products/") and path.endswith("/reviews"):
+        policy = (10, 60)
+    if not policy:
+        return False
+    limit, window = policy
+    client = headers.get("x-client-ip", "unknown")[:64]
+    key = (path, client)
+    now = time.monotonic()
+    with _RATE_LOCK:
+        events = [event for event in _RATE_EVENTS.get(key, []) if now - event < window]
+        if len(events) >= limit:
+            _RATE_EVENTS[key] = events
+            return True
+        events.append(now)
+        _RATE_EVENTS[key] = events
+        if len(_RATE_EVENTS) > 4096:
+            expired = [k for k, values in _RATE_EVENTS.items() if not values or now - values[-1] >= window]
+            for old_key in expired:
+                _RATE_EVENTS.pop(old_key, None)
+        return False
 
 
 def _validate_customer(customer: dict[str, Any]) -> dict[str, str]:
@@ -64,17 +97,17 @@ def _validate_customer(customer: dict[str, Any]) -> dict[str, str]:
     state = str(customer.get("state", "")).strip()
     pincode = str(customer.get("pincode", "")).strip()
 
-    if len(name) < 2:
+    if len(name) < 2 or len(name) > 120:
         raise ValueError("Please enter your full name.")
-    if not EMAIL_RE.match(email):
+    if len(email) > 254 or not EMAIL_RE.match(email):
         raise ValueError("Please enter a valid email address.")
     if not PHONE_RE.match(phone):
         raise ValueError("Please enter a valid 10-digit Indian mobile number.")
-    if len(address_line) < 5:
+    if len(address_line) < 5 or len(address_line) > 300:
         raise ValueError("Please enter a complete delivery address.")
-    if len(city) < 2:
+    if len(city) < 2 or len(city) > 100:
         raise ValueError("Please enter your city.")
-    if len(state) < 2:
+    if len(state) < 2 or len(state) > 100:
         raise ValueError("Please select your state.")
     if not PINCODE_RE.match(pincode):
         raise ValueError("Please enter a valid 6-digit PIN code.")
@@ -98,13 +131,16 @@ def handle_api_request(
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Route an /api/* HTTP request and return (status_code, json_dict)."""
-    db.init_db()
     method = method.upper()
     body = body or {}
     norm_headers = {k.lower(): v for k, v in (headers or {}).items()}
     qs = {k: v[0] for k, v in parse_qs(query_string).items() if v}
 
+    if _rate_limited(path, norm_headers):
+        return 429, {"error": "Too many requests. Please try again shortly."}
+
     try:
+        db.init_db()
         # Health & Store Config
         if method == "GET" and path == "/api/health":
             cfg = get_razorpay_config()
@@ -156,7 +192,7 @@ def handle_api_request(
 
             if method == "PUT":
                 if not _is_admin(norm_headers):
-                    return 401, {"error": "Invalid admin passcode."}
+                    return 401, {"error": "Admin sign-in required."}
                 updated = db.update_product(product_id, body)
                 if not updated:
                     return 404, {"error": "Product not found."}
@@ -164,7 +200,7 @@ def handle_api_request(
 
             if method == "DELETE":
                 if not _is_admin(norm_headers):
-                    return 401, {"error": "Invalid admin passcode."}
+                    return 401, {"error": "Admin sign-in required."}
                 deleted = db.delete_product(product_id)
                 if not deleted:
                     return 404, {"error": "Product not found."}
@@ -172,7 +208,7 @@ def handle_api_request(
 
         if method == "POST" and path == "/api/products":
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             if not str(body.get("name", "")).strip():
                 return 400, {"error": "Product name is required."}
             if int(body.get("price", 0)) <= 0:
@@ -200,11 +236,13 @@ def handle_api_request(
                 raise ValueError("Unsupported payment method.")
 
             order_number = _generate_order_number()
+            tracking_token = secrets.token_urlsafe(32)
 
             if payment_method == "COD":
                 order = db.create_order_record(
                     {
                         "order_number": order_number,
+                        "tracking_token": tracking_token,
                         "customer_name": customer["name"],
                         "customer_email": customer["email"],
                         "customer_phone": customer["phone"],
@@ -224,13 +262,14 @@ def handle_api_request(
                         "order_status": "PENDING_APPROVAL",
                     }
                 )
-                db.decrement_stock(quote["items"])
+                order["tracking_token"] = tracking_token
                 return 201, {"order": order, "payment_required": False}
 
             rp_order = create_razorpay_order(quote["total_amount"], order_number)
             order = db.create_order_record(
                 {
                     "order_number": order_number,
+                    "tracking_token": tracking_token,
                     "customer_name": customer["name"],
                     "customer_email": customer["email"],
                     "customer_phone": customer["phone"],
@@ -251,6 +290,7 @@ def handle_api_request(
                     "razorpay_order_id": rp_order["id"],
                 }
             )
+            order["tracking_token"] = tracking_token
             return 201, {
                 "order": order,
                 "payment_required": True,
@@ -268,6 +308,8 @@ def handle_api_request(
             order = db.find_order_by_number(order_number)
             if not order:
                 return 404, {"error": "Order not found."}
+            if order["order_status"] == "CANCELLED":
+                return 409, {"error": "This order is no longer active."}
             if order["razorpay_order_id"] != rp_order_id:
                 return 400, {"error": "Razorpay order ID mismatch."}
 
@@ -283,16 +325,36 @@ def handle_api_request(
             if not verify_payment_signature(rp_order_id, rp_payment_id, rp_signature):
                 return 400, {"error": "Payment signature verification failed."}
 
+            if order["payment_method"] != "RAZORPAY":
+                return 400, {"error": "This order does not use Razorpay."}
+
             updated = db.mark_order_paid(order_number, rp_order_id, rp_payment_id)
             return 200, {"verified": True, "order": updated}
 
         # Customer Order Tracking
-        if method == "GET" and path == "/api/orders/track":
-            query = qs.get("q", "").strip()
+        if method == "POST" and path == "/api/orders/track":
+            query = str(body.get("order_number", "")).strip()
+            tracking_token = str(body.get("tracking_token", "")).strip()
             if not query:
-                return 400, {"error": "Enter your Order ID, email, or 10-digit phone number."}
-            orders = db.track_orders(query)
-            return 200, {"orders": orders, "count": len(orders)}
+                return 400, {"error": "Enter your Order ID."}
+            if len(query) > 64 or len(tracking_token) < 32 or len(tracking_token) > 128:
+                return 400, {"error": "Invalid tracking credentials."}
+            orders = db.track_orders(query, tracking_token)
+            public_orders = [
+                {
+                    "order_number": order["order_number"],
+                    "order_status": order["order_status"],
+                    "payment_method": order["payment_method"],
+                    "payment_status": order["payment_status"],
+                    "total_amount": order["total_amount"],
+                    "items": [
+                        {"name": item["name"], "size": item["size"], "quantity": item["quantity"]}
+                        for item in order["items"]
+                    ],
+                }
+                for order in orders
+            ]
+            return 200, {"orders": public_orders, "count": len(public_orders)}
 
         # Unified Auth (Both Customer & Admin log in via the exact same endpoint)
         if method == "POST" and path == "/api/auth/register":
@@ -300,12 +362,14 @@ def handle_api_request(
             email = str(body.get("email", "")).strip().lower()
             phone = str(body.get("phone", "")).strip()
             password = str(body.get("password", ""))
-            if len(name) < 2:
+            if len(name) < 2 or len(name) > 120:
                 raise ValueError("Please enter your full name.")
-            if not EMAIL_RE.match(email):
+            if len(email) > 254 or not EMAIL_RE.match(email):
                 raise ValueError("Please enter a valid email address.")
-            if len(password) < 6:
-                raise ValueError("Password must be at least 6 characters.")
+            if len(password) < 12 or len(password) > 1024:
+                raise ValueError("Password must be at least 12 characters.")
+            if len(phone) > 20:
+                raise ValueError("Please enter a valid phone number.")
             user = db.register_user(name, email, password, phone)
             token = db.create_session(user)
             return 201, {"token": token, "user": user}
@@ -315,6 +379,8 @@ def handle_api_request(
             password = str(body.get("password", ""))
             if not email or not password:
                 return 400, {"error": "Please enter both email and password."}
+            if len(email) > 254 or len(password) > 1024:
+                return 400, {"error": "Email or password is too long."}
             user = db.authenticate_user(email, password)
             if not user:
                 return 401, {"error": "Invalid email or password."}
@@ -334,22 +400,11 @@ def handle_api_request(
             return 200, {"logged_out": True}
 
         if method == "GET" and path == "/api/orders/my":
-            user = _get_current_user(norm_headers)
-            if not user:
-                return 401, {"error": "Please sign in to view your orders."}
-            orders = db.list_orders_for_user(user["email"], user.get("phone", ""))
-            return 200, {"orders": orders, "count": len(orders)}
-
-        # Legacy Admin Passcode Check (kept for compatibility)
-        if method == "POST" and path == "/api/admin/login":
-            passcode = str(body.get("passcode", "")).strip()
-            if not secrets.compare_digest(passcode, get_admin_passcode()):
-                return 401, {"error": "Incorrect admin passcode."}
-            return 200, {"authenticated": True}
+            return 410, {"error": "Order history is available using the tracking code on your receipt."}
 
         if method == "GET" and path == "/api/admin/orders":
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             orders = db.list_all_orders()
             products = db.list_products()
             total_revenue = sum(
@@ -373,7 +428,7 @@ def handle_api_request(
         order_status_match = re.fullmatch(r"/api/admin/orders/([A-Za-z0-9\-]+)/status", path)
         if method == "PATCH" and order_status_match:
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             order_number = order_status_match.group(1)
             new_status = str(body.get("order_status", "")).strip()
             updated = db.update_order_status(order_number, new_status)
@@ -395,11 +450,11 @@ def handle_api_request(
                 cname = str(body.get("customer_name", "")).strip()
                 rating = int(body.get("rating", 5))
                 comment = str(body.get("comment", "")).strip()
-                if len(cname) < 2:
+                if len(cname) < 2 or len(cname) > 120:
                     raise ValueError("Please enter your name.")
                 if rating < 1 or rating > 5:
                     raise ValueError("Rating must be between 1 and 5 stars.")
-                if len(comment) < 5:
+                if len(comment) < 5 or len(comment) > 2000:
                     raise ValueError("Please write a short review (at least 5 characters).")
                 created = db.add_review(product_id, cname, rating, comment)
                 return 201, {"review": created}
@@ -411,18 +466,20 @@ def handle_api_request(
             phone = str(body.get("phone", "")).strip()
             topic = str(body.get("topic", "Custom Tailoring / Styling")).strip()
             message = str(body.get("message", "")).strip()
-            if len(name) < 2:
+            if len(name) < 2 or len(name) > 120:
                 raise ValueError("Please enter your name.")
-            if not EMAIL_RE.match(email):
+            if len(email) > 254 or not EMAIL_RE.match(email):
                 raise ValueError("Please enter a valid email address.")
-            if len(message) < 8:
+            if len(message) < 8 or len(message) > 5000:
                 raise ValueError("Please include a brief message (at least 8 characters).")
+            if len(phone) > 20 or len(topic) > 120:
+                raise ValueError("Contact information is too long.")
             saved = db.create_inquiry(name, email, phone, topic, message)
             return 201, {"inquiry": saved}
 
         if method == "POST" and path == "/api/newsletter":
             email = str(body.get("email", "")).strip().lower()
-            if not EMAIL_RE.match(email):
+            if len(email) > 254 or not EMAIL_RE.match(email):
                 raise ValueError("Please enter a valid email address.")
             created = db.add_subscriber(email)
             return 201, {"subscribed": True, "already_subscribed": not created}
@@ -430,13 +487,13 @@ def handle_api_request(
         # Admin: Live Store Settings, Inquiries & Image Upload
         if method == "PUT" and path == "/api/admin/settings":
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             updated_settings = db.update_settings(body)
             return 200, {"settings": updated_settings}
 
         if method == "GET" and path == "/api/admin/inquiries":
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             return 200, {
                 "inquiries": db.list_inquiries(),
                 "subscribers": db.list_subscribers(),
@@ -444,7 +501,7 @@ def handle_api_request(
 
         if method == "POST" and path == "/api/admin/upload":
             if not _is_admin(norm_headers):
-                return 401, {"error": "Invalid admin passcode."}
+                return 401, {"error": "Admin sign-in required."}
             image_url = db.save_uploaded_image(
                 str(body.get("filename", "dress.png")),
                 str(body.get("data_url", "")),
@@ -456,6 +513,6 @@ def handle_api_request(
     except ValueError as exc:
         return 400, {"error": str(exc)}
     except RuntimeError as exc:
-        return 502, {"error": str(exc)}
-    except Exception as exc:  # pragma: no cover
-        return 500, {"error": f"Internal server error: {exc}"}
+        return 502, {"error": "A required upstream service is unavailable."}
+    except Exception:  # pragma: no cover
+        return 500, {"error": "An unexpected server error occurred."}

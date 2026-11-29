@@ -17,16 +17,27 @@ from backend.db import COUPONS, get_product
 FREE_SHIPPING_THRESHOLD = 2999
 FLAT_SHIPPING_FEE = 149
 GST_RATE = 0.05  # 5% GST on apparel
-DEMO_SIGNING_SECRET = "tharunika_demo_razorpay_secret_v1"
+_DEMO_SIGNING_SECRET = secrets.token_bytes(32)
+
+
+def _is_deployed() -> bool:
+    return (
+        os.environ.get("APP_ENV", "").strip().lower() == "production"
+        or any(os.environ.get(key) for key in ("VERCEL", "RENDER", "RAILWAY_ENVIRONMENT"))
+    )
 
 
 def get_razorpay_config() -> dict[str, Any]:
     key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+    if bool(key_id) != bool(key_secret):
+        raise RuntimeError("Both Razorpay credentials must be configured together.")
     is_live_configured = bool(key_id and key_secret)
+    if not is_live_configured and _is_deployed():
+        raise RuntimeError("Live Razorpay credentials are required in production.")
     return {
         "key_id": key_id if is_live_configured else "rzp_test_tharunika_demo",
-        "key_secret": key_secret if is_live_configured else DEMO_SIGNING_SECRET,
+        "key_secret": key_secret.encode("utf-8") if is_live_configured else _DEMO_SIGNING_SECRET,
         "mode": "razorpay" if is_live_configured else "demo",
     }
 
@@ -37,6 +48,8 @@ def calculate_cart_totals(
 ) -> dict[str, Any]:
     if not raw_items:
         raise ValueError("Your shopping bag is empty.")
+    if len(raw_items) > 50:
+        raise ValueError("Your shopping bag contains too many items.")
 
     validated_items: list[dict[str, Any]] = []
     subtotal = 0
@@ -136,7 +149,7 @@ def create_razorpay_order(amount_inr: int, receipt: str) -> dict[str, Any]:
         }
     ).encode("utf-8")
 
-    auth_raw = f"{cfg['key_id']}:{cfg['key_secret']}".encode("utf-8")
+    auth_raw = f"{cfg['key_id']}:{cfg['key_secret'].decode('utf-8')}".encode("utf-8")
     auth_header = base64.b64encode(auth_raw).decode("ascii")
 
     req = urllib.request.Request(
@@ -172,7 +185,7 @@ def compute_signature(razorpay_order_id: str, razorpay_payment_id: str) -> str:
     cfg = get_razorpay_config()
     message = f"{razorpay_order_id}|{razorpay_payment_id}".encode("utf-8")
     return hmac.new(
-        cfg["key_secret"].encode("utf-8"),
+        cfg["key_secret"],
         message,
         hashlib.sha256,
     ).hexdigest()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEST_DB = Path(tempfile.mkdtemp()) / "tharunika_test.db"
 os.environ["THARUNIKA_DB_PATH"] = str(TEST_DB)
+os.environ["APP_ENV"] = "test"
+os.environ["ADMIN_EMAIL"] = "admin@example.test"
+os.environ["ADMIN_PASSWORD"] = secrets.token_urlsafe(24)
+TEST_ADMIN_EMAIL = os.environ["ADMIN_EMAIL"]
+TEST_ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 from backend import db  # noqa: E402
 from backend.app import handle_api_request  # noqa: E402
@@ -24,6 +30,15 @@ class TharunikaStoreTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         if TEST_DB.exists():
             TEST_DB.unlink()
+
+    def admin_headers(self) -> dict[str, str]:
+        status, login = handle_api_request(
+            "POST",
+            "/api/auth/login",
+            body={"email": TEST_ADMIN_EMAIL, "password": TEST_ADMIN_PASSWORD},
+        )
+        self.assertEqual(status, 200)
+        return {"Authorization": f"Bearer {login['token']}"}
 
     def test_static_assets_present(self) -> None:
         expected = [
@@ -155,21 +170,26 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(cod_res["order"]["order_status"], "PENDING_APPROVAL")
 
         # Order tracking
-        status, tracked = handle_api_request("GET", "/api/orders/track", f"q={order_num}")
-        self.assertEqual(status, 200)
-        self.assertEqual(tracked["count"], 1)
-
-    def test_admin_auth_orders_and_product_crud(self) -> None:
-        status, _ = handle_api_request("POST", "/api/admin/login", body={"passcode": "wrong"})
-        self.assertEqual(status, 401)
-
-        status, login = handle_api_request(
-            "POST", "/api/admin/login", body={"passcode": "tharunika2026"}
+        status, unknown = handle_api_request(
+            "POST",
+            "/api/orders/track",
+            body={"order_number": order_num, "tracking_token": "invalid"},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(unknown["count"], 0)
+        status, tracked = handle_api_request(
+            "POST",
+            "/api/orders/track",
+            body={"order_number": order_num, "tracking_token": rp_res["order"]["tracking_token"]},
         )
         self.assertEqual(status, 200)
-        self.assertTrue(login["authenticated"])
+        self.assertEqual(tracked["count"], 1)
+        self.assertNotIn("address_line", tracked["orders"][0])
 
-        hdrs = {"X-Admin-Passcode": "tharunika2026"}
+    def test_admin_auth_orders_and_product_crud(self) -> None:
+        status, _ = handle_api_request("POST", "/api/admin/login", body={"passcode": "invalid"})
+        self.assertEqual(status, 404)
+        hdrs = self.admin_headers()
         status, created = handle_api_request(
             "POST",
             "/api/products",
@@ -222,7 +242,7 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertTrue(sub["subscribed"])
 
-        hdrs = {"X-Admin-Passcode": "tharunika2026"}
+        hdrs = self.admin_headers()
         status, inbox = handle_api_request("GET", "/api/admin/inquiries", headers=hdrs)
         self.assertEqual(status, 200)
         self.assertGreaterEqual(len(inbox["inquiries"]), 1)
@@ -247,7 +267,7 @@ class TharunikaStoreTest(unittest.TestCase):
                 "name": "Ananya Krishnan",
                 "email": "ananya@example.com",
                 "phone": "9876543210",
-                "password": "userpass123",
+                "password": "customer-pass-123",
             },
         )
         self.assertEqual(status, 201)
@@ -258,7 +278,7 @@ class TharunikaStoreTest(unittest.TestCase):
         status, ulogin = handle_api_request(
             "POST",
             "/api/auth/login",
-            body={"email": "ananya@example.com", "password": "userpass123"},
+            body={"email": "ananya@example.com", "password": "customer-pass-123"},
         )
         self.assertEqual(status, 200)
         self.assertEqual(ulogin["user"]["role"], "user")
@@ -271,13 +291,13 @@ class TharunikaStoreTest(unittest.TestCase):
         status, _ = handle_api_request(
             "GET", "/api/orders/my", headers={"Authorization": f"Bearer {user_token}"}
         )
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 410)
 
         # 4. Admin login via the exact same unified endpoint returns role='admin' and unlocks admin API
         status, alogin = handle_api_request(
             "POST",
             "/api/auth/login",
-            body={"email": "gokkulnath9120@gmail.com", "password": "tharunika2026"},
+            body={"email": TEST_ADMIN_EMAIL, "password": TEST_ADMIN_PASSWORD},
         )
         self.assertEqual(status, 200)
         self.assertEqual(alogin["user"]["role"], "admin")

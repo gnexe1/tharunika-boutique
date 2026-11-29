@@ -726,6 +726,13 @@ textarea {
   background: var(--surface);
 }
 
+.tracking-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .totals-box {
   display: flex;
   flex-direction: column;
@@ -1496,4 +1503,5 @@ label textarea {
   .form-grid { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr; }
   .trust-strip { grid-template-columns: 1fr; }
+  .tracking-form { grid-template-columns: 1fr; }
 }

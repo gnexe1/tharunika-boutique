@@ -1,0 +1,17 @@
+*
+!requirements.txt
+!server.py
+!backend/
+!backend/**
+!public/
+!public/**
+.env
+data/
+.git/
+public/uploads/
+**/__pycache__/
+**/*.pyc
+**/.DS_Store
+**/*.log
+**/*.bak
+**/*.tmp

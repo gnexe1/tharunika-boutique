@@ -390,7 +390,7 @@
           </div>
           <label class="full-width">
             <span>Upload Real Dress Photo (PNG / JPG / WEBP, max 5 MB)</span>
-            <input type="file" id="productPhotoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+            <input type="file" id="productPhotoFile" accept="image/png,image/jpeg,image/webp" />
           </label>
           <label class="full-width"><span>Care Instructions</span><input type="text" name="care" value="Dry clean recommended." /></label>
           <label class="full-width"><span>Description</span><textarea name="description" rows="3" placeholder="Describe the silhouette, embroidery, and occasion..."></textarea></label>
@@ -599,9 +599,10 @@
     <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="trTitle">
       <button class="close-btn modal-close" data-close-modal="trackModal" aria-label="Close">&times;</button>
       <h3 id="trTitle">Track Your Order</h3>
-      <p class="modal-sub">Enter your Order ID (e.g. THK-2026-XXXXXX), email address, or 10-digit mobile number.</p>
-      <form id="trackForm" class="coupon-row">
-        <input type="text" id="trackQueryInput" required placeholder="Order ID, email, or phone..." />
+      <p class="modal-sub">Enter the order ID and private tracking code shown on your receipt.</p>
+      <form id="trackForm" class="tracking-form">
+        <input type="text" id="trackQueryInput" required placeholder="Order ID..." />
+        <input type="password" id="trackingTokenInput" required maxlength="128" placeholder="Private tracking code..." autocomplete="off" />
         <button type="submit" class="btn btn-primary btn-sm">Track</button>
       </form>
       <div id="trackResults" class="track-results"></div>
@@ -631,7 +632,7 @@
         <label><span>Full Name *</span><input type="text" name="name" required placeholder="e.g. Ananya Krishnan" /></label>
         <label><span>Email Address *</span><input type="email" name="email" required placeholder="ananya@example.com" /></label>
         <label><span>10-Digit Mobile Number</span><input type="tel" name="phone" maxlength="10" placeholder="9876543210" /></label>
-        <label><span>Password (min 6 chars) *</span><input type="password" name="password" required minlength="6" placeholder="Create a password" /></label>
+        <label><span>Password (min 12 chars) *</span><input type="password" name="password" required minlength="12" maxlength="1024" placeholder="Create a password" /></label>
         <p id="registerError" class="error-msg"></p>
         <button type="submit" class="btn btn-primary btn-full">Create Account</button>
       </form>
