@@ -620,14 +620,14 @@
         <button type="button" class="tab-btn" data-auth-tab="register">Create Account</button>
       </div>
 
-      <form id="unifiedLoginForm" style="display:grid;gap:12px">
+      <form id="unifiedLoginForm" class="auth-form">
         <label><span>Email Address *</span><input type="email" name="email" required placeholder="you@example.com" autocomplete="email" /></label>
         <label><span>Password *</span><input type="password" name="password" required placeholder="Enter your password" autocomplete="current-password" /></label>
         <p id="loginError" class="error-msg"></p>
         <button type="submit" class="btn btn-primary btn-full">Sign In</button>
       </form>
 
-      <form id="registerForm" style="display:grid;gap:12px" hidden>
+      <form id="registerForm" class="auth-form" hidden>
         <label><span>Full Name *</span><input type="text" name="name" required placeholder="e.g. Ananya Krishnan" /></label>
         <label><span>Email Address *</span><input type="email" name="email" required placeholder="ananya@example.com" /></label>
         <label><span>10-Digit Mobile Number</span><input type="tel" name="phone" maxlength="10" placeholder="9876543210" /></label>

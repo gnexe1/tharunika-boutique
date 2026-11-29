@@ -23,8 +23,8 @@
   <text x="90" y="218" fill="#1F1A17" font-family="Georgia, serif" font-size="48" font-weight="600">Atelier</text>
   <text x="90" y="274" fill="#1F1A17" font-family="Georgia, serif" font-size="48" font-style="italic">Couture</text>
   <line x1="90" y1="305" x2="180" y2="305" stroke="#7A2E3A" stroke-width="2.5"/>
-  <text x="90" y="346" fill="#675C54" font-family="sans-serif" font-size="15">Handloom Silks &bull; Bridal Zari</text>
-  <text x="90" y="372" fill="#675C54" font-family="sans-serif" font-size="15">Evening Gowns &bull; Contemporary Cuts</text>
+  <text x="90" y="346" fill="#675C54" font-family="sans-serif" font-size="15">Handloom Silks &#8226; Bridal Zari</text>
+  <text x="90" y="372" fill="#675C54" font-family="sans-serif" font-size="15">Evening Gowns &#8226; Contemporary Cuts</text>
   <!-- Champagne Silk Gown Silhouette -->
   <path d="M435 150 C454 172 486 172 505 150 L520 255 C532 330 578 485 595 568 C515 592 425 592 345 568 C362 485 408 330 420 255 Z" fill="url(#gown1)"/>
   <path d="M424 265 C454 278 486 278 516 265" stroke="#F8EFE0" stroke-width="2.5"/>

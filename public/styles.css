@@ -20,6 +20,15 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.auth-form {
+  display: grid;
+  gap: 12px;
+}
+
 html {
   scroll-behavior: smooth;
 }
