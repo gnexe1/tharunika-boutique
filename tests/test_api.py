@@ -124,7 +124,7 @@ class TharunikaStoreTest(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
-        # Valid demo verification accepted
+        # Valid demo verification accepted (stays PENDING_APPROVAL until admin confirms)
         status, verified = handle_api_request(
             "POST",
             "/api/payments/verify",
@@ -137,8 +137,9 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(verified["verified"])
         self.assertEqual(verified["order"]["payment_status"], "PAID")
+        self.assertEqual(verified["order"]["order_status"], "PENDING_APPROVAL")
 
-        # COD order
+        # COD order also stays PENDING_APPROVAL until admin accepts it
         status, cod_res = handle_api_request(
             "POST",
             "/api/payments/create-order",
@@ -151,6 +152,7 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertFalse(cod_res["payment_required"])
         self.assertEqual(cod_res["order"]["payment_method"], "COD")
+        self.assertEqual(cod_res["order"]["order_status"], "PENDING_APPROVAL")
 
         # Order tracking
         status, tracked = handle_api_request("GET", "/api/orders/track", f"q={order_num}")

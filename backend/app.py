@@ -221,7 +221,7 @@ def handle_api_request(
                         "total_amount": quote["total_amount"],
                         "payment_method": "COD",
                         "payment_status": "COD_PENDING",
-                        "order_status": "CONFIRMED",
+                        "order_status": "PENDING_APPROVAL",
                     }
                 )
                 db.decrement_stock(quote["items"])
@@ -247,7 +247,7 @@ def handle_api_request(
                     "total_amount": quote["total_amount"],
                     "payment_method": "RAZORPAY",
                     "payment_status": "PENDING",
-                    "order_status": "PLACED",
+                    "order_status": "PENDING_APPROVAL",
                     "razorpay_order_id": rp_order["id"],
                 }
             )
@@ -358,11 +358,13 @@ def handle_api_request(
                 if o["payment_status"] == "PAID" or o["order_status"] == "DELIVERED"
             )
             low_stock = [p for p in products if p["stock"] <= 5]
+            pending_approval = [o for o in orders if o["order_status"] in {"PENDING_APPROVAL", "PLACED"}]
             return 200, {
                 "orders": orders,
                 "stats": {
                     "total_revenue": total_revenue,
                     "total_orders": len(orders),
+                    "pending_approval_count": len(pending_approval),
                     "total_products": len(products),
                     "low_stock_count": len(low_stock),
                 },

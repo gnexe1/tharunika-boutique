@@ -657,7 +657,7 @@ def mark_order_paid(
             """
             UPDATE orders
             SET payment_status = 'PAID',
-                order_status = 'CONFIRMED',
+                order_status = 'PENDING_APPROVAL',
                 razorpay_order_id = ?,
                 razorpay_payment_id = ?
             WHERE order_number = ?
@@ -706,20 +706,35 @@ def list_all_orders() -> list[dict[str, Any]]:
     return [_serialize_order(r) for r in rows]
 
 
+def restore_stock(items: list[dict[str, Any]]) -> None:
+    with get_connection() as conn:
+        for item in items:
+            conn.execute(
+                "UPDATE products SET stock = stock + ? WHERE id = ?",
+                (int(item["quantity"]), int(item["product_id"])),
+            )
+        conn.commit()
+
+
 def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | None:
-    allowed = {"PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"}
+    allowed = {"PENDING_APPROVAL", "PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"}
     status_upper = new_status.strip().upper()
     if status_upper not in allowed:
         raise ValueError(f"Invalid status. Allowed: {', '.join(sorted(allowed))}")
 
+    existing = find_order_by_number(order_number)
+    if not existing:
+        return None
+
     with get_connection() as conn:
-        cur = conn.execute(
+        conn.execute(
             "UPDATE orders SET order_status = ? WHERE UPPER(order_number) = UPPER(?)",
             (status_upper, order_number.strip()),
         )
         conn.commit()
-        if cur.rowcount == 0:
-            return None
+
+    if status_upper == "CANCELLED" and existing["order_status"] != "CANCELLED":
+        restore_stock(existing["items"])
 
     return find_order_by_number(order_number)
 

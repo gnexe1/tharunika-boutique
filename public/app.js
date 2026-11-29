@@ -850,6 +850,19 @@
     }
   }
 
+  function formatOrderStatus(status) {
+    const map = {
+      PENDING_APPROVAL: "Pending Admin Approval",
+      PLACED: "Pending Admin Approval",
+      CONFIRMED: "Confirmed by Admin",
+      PACKED: "Packed",
+      SHIPPED: "Shipped",
+      DELIVERED: "Delivered",
+      CANCELLED: "Rejected / Cancelled",
+    };
+    return map[status] || status;
+  }
+
   function completeOrderSuccess(order) {
     state.cart = [];
     state.couponCode = "";
@@ -861,9 +874,9 @@
 
     document.getElementById("confirmationBody").innerHTML = `
       <div style="text-align:center;margin-bottom:18px">
-        <span class="status-pill CONFIRMED" style="font-size:0.82rem;padding:6px 14px">Order Confirmed</span>
-        <h3 id="cfTitle" style="margin-top:10px">Thank you, ${escapeHtml(order.customer_name)}!</h3>
-        <p class="modal-sub" style="margin-bottom:6px">Your order <strong>${escapeHtml(order.order_number)}</strong> has been received.</p>
+        <span class="status-pill PENDING_APPROVAL" style="font-size:0.82rem;padding:6px 14px">Pending Admin Approval</span>
+        <h3 id="cfTitle" style="margin-top:10px">Order Sent, ${escapeHtml(order.customer_name)}!</h3>
+        <p class="modal-sub" style="margin-bottom:6px">Your order <strong>${escapeHtml(order.order_number)}</strong> has been received by our boutique admin and is awaiting confirmation.</p>
         ${order.razorpay_payment_id ? `<small style="color:var(--ink-muted)">Payment Reference: ${escapeHtml(order.razorpay_payment_id)}</small>` : ""}
       </div>
       <div class="order-card">
@@ -903,24 +916,33 @@
         box.innerHTML = `<div class="empty-state">No orders found for "${escapeHtml(q)}".</div>`;
         return;
       }
-      const steps = ["PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED"];
+      const steps = [
+        { key: "PENDING_APPROVAL", label: "Awaiting Admin" },
+        { key: "CONFIRMED", label: "Confirmed" },
+        { key: "PACKED", label: "Packed" },
+        { key: "SHIPPED", label: "Shipped" },
+        { key: "DELIVERED", label: "Delivered" },
+      ];
       box.innerHTML = res.orders
         .map((o) => {
-          const currentIdx = steps.indexOf(o.order_status);
+          const normStatus = o.order_status === "PLACED" ? "PENDING_APPROVAL" : o.order_status;
+          const currentIdx = steps.findIndex((s) => s.key === normStatus);
           return `
             <div class="order-card">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <strong>${escapeHtml(o.order_number)}</strong>
-                <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(o.order_status)}</span>
+                <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span>
               </div>
               <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
                 ${escapeHtml(o.customer_name)} &bull; ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
               </div>
-              <div class="timeline">
-                ${steps
-                  .map((s, idx) => `<div class="timeline-step ${currentIdx >= idx ? "done" : ""}">${s}</div>`)
-                  .join("")}
-              </div>
+              ${
+                o.order_status === "CANCELLED"
+                  ? `<p class="error-msg" style="margin:10px 0">This order was rejected/cancelled by the boutique admin.</p>`
+                  : `<div class="timeline">${steps
+                      .map((s, idx) => `<div class="timeline-step ${currentIdx >= idx ? "done" : ""}">${s.label}</div>`)
+                      .join("")}</div>`
+              }
               <div style="font-size:0.82rem;color:var(--ink-muted)">
                 ${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) × ${i.quantity}`).join(", ")}
               </div>
@@ -943,9 +965,9 @@
       ]);
       const { stats, orders } = ordersData;
       document.getElementById("adminKpis").innerHTML = `
+        <div class="kpi-card"><span>Pending Approval</span><strong style="color:${stats.pending_approval_count > 0 ? "#92400e" : "inherit"}">${stats.pending_approval_count || 0}</strong></div>
         <div class="kpi-card"><span>Revenue</span><strong>${formatINR(stats.total_revenue)}</strong></div>
         <div class="kpi-card"><span>Total Orders</span><strong>${stats.total_orders}</strong></div>
-        <div class="kpi-card"><span>Active Dresses</span><strong>${stats.total_products}</strong></div>
         <div class="kpi-card"><span>Low Stock (&le;5)</span><strong>${stats.low_stock_count}</strong></div>`;
 
       renderAdminOrders(orders);
@@ -961,33 +983,43 @@
   function renderAdminOrders(orders) {
     const panel = document.getElementById("adminTabOrders");
     if (!orders.length) {
-      panel.innerHTML = `<div class="empty-state">No orders placed yet. Orders placed on the storefront will appear here automatically.</div>`;
+      panel.innerHTML = `<div class="empty-state">No orders placed yet. Orders placed on the storefront will appear here for your approval.</div>`;
       return;
     }
-    const statuses = ["PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"];
-    panel.innerHTML = `
+    const pendingCount = orders.filter((o) => o.order_status === "PENDING_APPROVAL" || o.order_status === "PLACED").length;
+    const banner = pendingCount
+      ? `<div class="pending-banner"><span><strong>${pendingCount} new order${pendingCount === 1 ? "" : "s"}</strong> waiting for your confirmation.</span><button class="btn btn-outline btn-sm" id="refreshAdminOrdersBtn">Refresh Orders</button></div>`
+      : `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-outline btn-sm" id="refreshAdminOrdersBtn">Refresh Orders</button></div>`;
+
+    const postConfirmStatuses = ["CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"];
+    panel.innerHTML = `${banner}
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr>
+            <tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Admin Action / Status</th></tr>
           </thead>
           <tbody>
             ${orders
-              .map(
-                (o) => `
+              .map((o) => {
+                const isPending = o.order_status === "PENDING_APPROVAL" || o.order_status === "PLACED";
+                const actionCell = isPending
+                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
+                       <button class="btn btn-accept btn-sm" data-admin-order-action="CONFIRMED" data-order-num="${escapeHtml(o.order_number)}">Accept &amp; Confirm</button>
+                       <button class="btn btn-outline btn-sm" style="border-color:var(--danger);color:var(--danger)" data-admin-order-action="CANCELLED" data-order-num="${escapeHtml(o.order_number)}">Reject</button>
+                     </div>`
+                  : `<select data-admin-order-status="${escapeHtml(o.order_number)}">
+                      ${postConfirmStatuses.map((s) => `<option value="${s}" ${s === o.order_status ? "selected" : ""}>${formatOrderStatus(s)}</option>`).join("")}
+                     </select>`;
+                return `
                 <tr>
-                  <td><strong>${escapeHtml(o.order_number)}</strong></td>
+                  <td><strong>${escapeHtml(o.order_number)}</strong><br/><span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span></td>
                   <td>${escapeHtml(o.customer_name)}<br/><small style="color:var(--ink-muted)">${escapeHtml(o.customer_phone)} • ${escapeHtml(o.city)}</small></td>
                   <td>${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) ×${i.quantity}`).join("<br/>")}</td>
                   <td><strong>${formatINR(o.total_amount)}</strong></td>
                   <td><span class="status-pill ${escapeHtml(o.payment_status)}">${escapeHtml(o.payment_method)} / ${escapeHtml(o.payment_status)}</span></td>
-                  <td>
-                    <select data-admin-order-status="${escapeHtml(o.order_number)}">
-                      ${statuses.map((s) => `<option value="${s}" ${s === o.order_status ? "selected" : ""}>${s}</option>`).join("")}
-                    </select>
-                  </td>
-                </tr>`
-              )
+                  <td>${actionCell}</td>
+                </tr>`;
+              })
               .join("")}
           </tbody>
         </table>
@@ -1216,6 +1248,30 @@
             body: JSON.stringify({ stock: Number(input.value) }),
           });
           showToast("Stock updated.");
+          await Promise.all([loadAdminData(), fetchProducts()]);
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      if (target.id === "refreshAdminOrdersBtn") {
+        await loadAdminData();
+        showToast("Orders refreshed.");
+        return;
+      }
+
+      if (target.dataset.adminOrderAction) {
+        const newStatus = target.dataset.adminOrderAction;
+        const orderNum = target.dataset.orderNum;
+        if (newStatus === "CANCELLED" && !window.confirm(`Reject and cancel order ${orderNum}?`)) return;
+        try {
+          await api(`/api/admin/orders/${encodeURIComponent(orderNum)}/status`, {
+            method: "PATCH",
+            headers: authHeaders(),
+            body: JSON.stringify({ order_status: newStatus }),
+          });
+          showToast(newStatus === "CONFIRMED" ? `Order ${orderNum} accepted & confirmed!` : `Order ${orderNum} rejected.`);
           await Promise.all([loadAdminData(), fetchProducts()]);
         } catch (err) {
           showToast(err.message);
