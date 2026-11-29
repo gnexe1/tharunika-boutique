@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: tharunika-boutique
+    runtime: python
+    buildCommand: ""
+    startCommand: python3 server.py
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: ADMIN_PASSCODE
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false

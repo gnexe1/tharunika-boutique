@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" fill="none">
+  <defs>
+    <linearGradient id="hbg" x1="0" y1="0" x2="900" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5EDE1"/>
+      <stop offset="55%" stop-color="#EBE0CF"/>
+      <stop offset="100%" stop-color="#DFCEB7"/>
+    </linearGradient>
+    <linearGradient id="gown1" x1="470" y1="115" x2="470" y2="575" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D7B78A"/>
+      <stop offset="50%" stop-color="#B9925F"/>
+      <stop offset="100%" stop-color="#8C6739"/>
+    </linearGradient>
+    <linearGradient id="gown2" x1="690" y1="145" x2="690" y2="565" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8E3745"/>
+      <stop offset="100%" stop-color="#581C26"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="640" fill="url(#hbg)"/>
+  <path d="M510 640 V210 C510 110 610 55 710 55 C810 55 860 110 860 210 V640 Z" fill="#F9F4EC" fill-opacity="0.72"/>
+  <rect x="42" y="42" width="816" height="556" rx="22" stroke="#C5AA82" stroke-width="1.4" stroke-opacity="0.65"/>
+  <!-- Left editorial typography block -->
+  <text x="90" y="150" fill="#B08D57" font-family="sans-serif" font-size="13" font-weight="700" letter-spacing="4">FESTIVE EDIT ’26</text>
+  <text x="90" y="218" fill="#1F1A17" font-family="Georgia, serif" font-size="48" font-weight="600">Atelier</text>
+  <text x="90" y="274" fill="#1F1A17" font-family="Georgia, serif" font-size="48" font-style="italic">Couture</text>
+  <line x1="90" y1="305" x2="180" y2="305" stroke="#7A2E3A" stroke-width="2.5"/>
+  <text x="90" y="346" fill="#675C54" font-family="sans-serif" font-size="15">Handloom Silks &bull; Bridal Zari</text>
+  <text x="90" y="372" fill="#675C54" font-family="sans-serif" font-size="15">Evening Gowns &bull; Contemporary Cuts</text>
+  <!-- Champagne Silk Gown Silhouette -->
+  <path d="M435 150 C454 172 486 172 505 150 L520 255 C532 330 578 485 595 568 C515 592 425 592 345 568 C362 485 408 330 420 255 Z" fill="url(#gown1)"/>
+  <path d="M424 265 C454 278 486 278 516 265" stroke="#F8EFE0" stroke-width="2.5"/>
+  <circle cx="470" cy="116" r="14" fill="#D5C1A5"/>
+  <rect x="466" y="130" width="8" height="22" fill="#C4AD8D"/>
+  <!-- Crimson Silk Lehenga Silhouette -->
+  <path d="M652 175 C670 194 702 194 720 175 L736 272 C754 352 802 490 822 560 C735 584 635 584 550 560 C570 490 618 352 636 272 Z" fill="url(#gown2)"/>
+  <path d="M636 280 C668 294 704 294 736 280" stroke="#E5C58E" stroke-width="3"/>
+  <path d="M565 520 C642 544 728 544 806 520" stroke="#E5C58E" stroke-width="4" stroke-dasharray="10 6"/>
+  <circle cx="686" cy="142" r="13" fill="#D5C1A5"/>
+  <rect x="682" y="155" width="8" height="22" fill="#C4AD8D"/>
+</svg>

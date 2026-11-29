@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="600" y2="800" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FAF3EE"/><stop offset="100%" stop-color="#EEDFD5"/></linearGradient>
+    <linearGradient id="g" x1="300" y1="150" x2="300" y2="650" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#E4B3B0"/><stop offset="100%" stop-color="#C88B87"/></linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect x="28" y="28" width="544" height="744" rx="16" stroke="#D2B49A" stroke-width="1.4"/>
+  <path d="M250 165 C272 200 328 200 350 165 L368 282 C398 395 440 538 462 632 C368 662 232 662 138 632 C160 538 202 395 232 282 Z" fill="url(#g)"/>
+  <path d="M236 286 C276 300 324 300 364 286" stroke="#F8E7DC" stroke-width="3"/>
+  <path d="M150 612 C238 640 362 640 450 612" stroke="#F8E7DC" stroke-width="4" stroke-dasharray="6 5"/>
+  <path d="M354 176 C400 295 428 450 455 660" stroke="#F5D8D5" stroke-width="18" stroke-opacity="0.55" stroke-linecap="round"/>
+  <text x="300" y="720" text-anchor="middle" fill="#8C4E4A" font-family="Georgia, serif" font-size="20" letter-spacing="4">ANARKALI SET</text>
+  <text x="300" y="744" text-anchor="middle" fill="#8C745D" font-family="sans-serif" font-size="11" letter-spacing="3">BLUSH ROSE ORGANZA</text>
+</svg>

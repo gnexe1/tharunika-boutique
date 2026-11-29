@@ -1,0 +1,607 @@
+"""SQLite database layer for Tharunika Women's Boutique."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_db_path() -> Path:
+    custom = os.environ.get("THARUNIKA_DB_PATH")
+    if custom:
+        path = Path(custom)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    if os.environ.get("VERCEL"):
+        path = Path(tempfile.gettempdir()) / "tharunika" / "tharunika.db"
+    else:
+        path = PROJECT_ROOT / "data" / "tharunika.db"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+DB_PATH = _resolve_db_path()
+
+SEED_PRODUCTS: list[dict[str, Any]] = [
+    {
+        "slug": "royal-crimson-bridal-lehenga",
+        "name": "Royal Crimson Zari Bridal Lehenga",
+        "category": "Lehengas",
+        "price": 14999,
+        "mrp": 18500,
+        "fabric": "Pure Raw Silk & Handcrafted Zari",
+        "color": "Deep Crimson",
+        "care": "Dry clean only. Store in breathable muslin garment bag.",
+        "sizes": ["XS", "S", "M", "L", "XL"],
+        "stock": 8,
+        "featured": 1,
+        "badge": "Bridal Edit",
+        "image_url": "/assets/dress-crimson-lehenga.svg",
+        "description": (
+            "An heirloom-worthy crimson silk lehenga adorned with antique gold zari motifs, "
+            "paired with a tailored blouse and scalloped sheer dupatta for weddings and grand receptions."
+        ),
+    },
+    {
+        "slug": "banarasi-saffron-silk-saree",
+        "name": "Emerald & Gold Banarasi Silk Saree",
+        "category": "Sarees",
+        "price": 7499,
+        "mrp": 9200,
+        "fabric": "Handloom Banarasi Katan Silk",
+        "color": "Emerald Green",
+        "care": "Dry clean recommended. Steam iron on low heat.",
+        "sizes": ["Free Size"],
+        "stock": 14,
+        "featured": 1,
+        "badge": "Bestseller",
+        "image_url": "/assets/dress-emerald-saree.svg",
+        "description": (
+            "Luminous festive silk saree woven with traditional gold zari borders and an intricate pallu. "
+            "Includes an unstitched matching silk blouse piece (0.8m)."
+        ),
+    },
+    {
+        "slug": "blush-rose-anarkali-set",
+        "name": "Blush Rose Embroidered Anarkali Set",
+        "category": "Kurtis & Sets",
+        "price": 6299,
+        "mrp": 7999,
+        "fabric": "Chanderi Silk & Scalloped Organza Dupatta",
+        "color": "Blush Rose",
+        "care": "Dry clean only.",
+        "sizes": ["XS", "S", "M", "L", "XL", "XXL"],
+        "stock": 11,
+        "featured": 1,
+        "badge": "Festive Pick",
+        "image_url": "/assets/dress-blush-anarkali.svg",
+        "description": (
+            "Flowing floor-length blush Anarkali kurta set with delicate floral threadwork and a sheer "
+            "organza scalloped dupatta, tailored for weddings and festive evenings."
+        ),
+    },
+    {
+        "slug": "mustard-kanjeevaram-silk-saree",
+        "name": "Mustard Gold Kanjeevaram Silk Saree",
+        "category": "Sarees",
+        "price": 9499,
+        "mrp": 11900,
+        "fabric": "Pure Handloom Mulberry Silk",
+        "color": "Mustard & Maroon",
+        "care": "Dry clean only.",
+        "sizes": ["Free Size"],
+        "stock": 7,
+        "featured": 1,
+        "badge": "Heritage Weave",
+        "image_url": "/assets/dress-mustard-saree.svg",
+        "description": (
+            "Sunlit mustard-gold Kanjeevaram silk saree finished with a rich maroon temple border and "
+            "woven antique zari pallu."
+        ),
+    },
+    {
+        "slug": "ivory-chanderi-kurta-set",
+        "name": "Ivory Chanderi Gotta Patti Kurta Set",
+        "category": "Kurtis & Sets",
+        "price": 3499,
+        "mrp": 4499,
+        "fabric": "Handwoven Chanderi Silk-Cotton",
+        "color": "Warm Ivory",
+        "care": "Gentle dry clean or cold hand wash.",
+        "sizes": ["XS", "S", "M", "L", "XL", "XXL"],
+        "stock": 22,
+        "featured": 1,
+        "badge": "Everyday Chic",
+        "image_url": "/assets/dress-ivory-kurta.svg",
+        "description": (
+            "Effortless ivory straight kurta paired with tailored trousers and a gold-trimmed woven dupatta "
+            "for daytime celebrations and refined festive wear."
+        ),
+    },
+    {
+        "slug": "midnight-velvet-evening-gown",
+        "name": "Midnight Navy Velvet Evening Gown",
+        "category": "Evening Gowns",
+        "price": 6899,
+        "mrp": 8499,
+        "fabric": "Luxe Silk-Blend Micro Velvet",
+        "color": "Midnight Navy",
+        "care": "Dry clean only. Steam from inside.",
+        "sizes": ["XS", "S", "M", "L", "XL"],
+        "stock": 9,
+        "featured": 1,
+        "badge": "New Arrival",
+        "image_url": "/assets/dress-navy-gown.svg",
+        "description": (
+            "Sculpted floor-length velvet evening gown in deep midnight navy with a contoured bodice and "
+            "fluid draped skirt for black-tie dinners and receptions."
+        ),
+    },
+    {
+        "slug": "terracotta-satin-wrap-dress",
+        "name": "Terracotta Silk-Satin Midi Wrap Dress",
+        "category": "Western Dresses",
+        "price": 3899,
+        "mrp": 4899,
+        "fabric": "Heavyweight Matte Silk Satin",
+        "color": "Terracotta Rust",
+        "care": "Delicate cold wash or dry clean.",
+        "sizes": ["XS", "S", "M", "L", "XL"],
+        "stock": 16,
+        "featured": 0,
+        "badge": "Modern Edit",
+        "image_url": "/assets/dress-terracotta-wrap.svg",
+        "description": (
+            "Flattering wrap midi silhouette in warm terracotta satin with soft puff sleeves and an "
+            "adjustable waist tie that moves effortlessly from brunch to evening."
+        ),
+    },
+    {
+        "slug": "lavender-chiffon-maxi-dress",
+        "name": "Dusty Lavender Pleated Chiffon Maxi",
+        "category": "Western Dresses",
+        "price": 4199,
+        "mrp": 5299,
+        "fabric": "Airy Georgette Chiffon with Cotton Lining",
+        "color": "Dusty Lavender",
+        "care": "Gentle cold wash in garment bag.",
+        "sizes": ["XS", "S", "M", "L", "XL"],
+        "stock": 15,
+        "featured": 0,
+        "badge": "Resort Ready",
+        "image_url": "/assets/dress-lavender-maxi.svg",
+        "description": (
+            "Breezy tiered pleated maxi dress in soft dusty lavender with flutter sleeves and a cinched "
+            "waist ribbon for garden parties and destination celebrations."
+        ),
+    },
+]
+
+COUPONS: dict[str, dict[str, Any]] = {
+    "THARUNIKA10": {
+        "code": "THARUNIKA10",
+        "type": "percent",
+        "value": 10,
+        "min_order": 1500,
+        "label": "10% off on orders above ₹1,500",
+    },
+    "WELCOME15": {
+        "code": "WELCOME15",
+        "type": "percent",
+        "value": 15,
+        "min_order": 3500,
+        "label": "15% off on orders above ₹3,500",
+    },
+    "FESTIVE500": {
+        "code": "FESTIVE500",
+        "type": "flat",
+        "value": 500,
+        "min_order": 5000,
+        "label": "Flat ₹500 off on orders above ₹5,000",
+    },
+}
+
+
+def get_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def init_db() -> None:
+    with get_connection() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                price INTEGER NOT NULL,
+                mrp INTEGER NOT NULL,
+                fabric TEXT NOT NULL DEFAULT '',
+                color TEXT NOT NULL DEFAULT '',
+                care TEXT NOT NULL DEFAULT '',
+                sizes_json TEXT NOT NULL DEFAULT '["S","M","L"]',
+                stock INTEGER NOT NULL DEFAULT 10,
+                featured INTEGER NOT NULL DEFAULT 0,
+                badge TEXT NOT NULL DEFAULT '',
+                image_url TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_number TEXT UNIQUE NOT NULL,
+                customer_name TEXT NOT NULL,
+                customer_email TEXT NOT NULL,
+                customer_phone TEXT NOT NULL,
+                address_line TEXT NOT NULL,
+                city TEXT NOT NULL,
+                state TEXT NOT NULL,
+                pincode TEXT NOT NULL,
+                items_json TEXT NOT NULL,
+                subtotal INTEGER NOT NULL,
+                discount INTEGER NOT NULL DEFAULT 0,
+                coupon_code TEXT NOT NULL DEFAULT '',
+                shipping_fee INTEGER NOT NULL DEFAULT 0,
+                tax_amount INTEGER NOT NULL DEFAULT 0,
+                total_amount INTEGER NOT NULL,
+                payment_method TEXT NOT NULL,
+                payment_status TEXT NOT NULL DEFAULT 'PENDING',
+                order_status TEXT NOT NULL DEFAULT 'PLACED',
+                razorpay_order_id TEXT NOT NULL DEFAULT '',
+                razorpay_payment_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+        count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        if count == 0:
+            now = datetime.now(timezone.utc).isoformat()
+            for item in SEED_PRODUCTS:
+                conn.execute(
+                    """
+                    INSERT INTO products (
+                        slug, name, category, price, mrp, fabric, color, care,
+                        sizes_json, stock, featured, badge, image_url, description, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item["slug"],
+                        item["name"],
+                        item["category"],
+                        item["price"],
+                        item["mrp"],
+                        item["fabric"],
+                        item["color"],
+                        item["care"],
+                        json.dumps(item["sizes"]),
+                        item["stock"],
+                        item["featured"],
+                        item["badge"],
+                        item["image_url"],
+                        item["description"],
+                        now,
+                    ),
+                )
+            conn.commit()
+
+
+def _serialize_product(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    try:
+        data["sizes"] = json.loads(data.pop("sizes_json", "[]"))
+    except json.JSONDecodeError:
+        data["sizes"] = ["S", "M", "L"]
+    data["featured"] = bool(data.get("featured", 0))
+    return data
+
+
+def _serialize_order(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    try:
+        data["items"] = json.loads(data.pop("items_json", "[]"))
+    except json.JSONDecodeError:
+        data["items"] = []
+    return data
+
+
+def list_products(
+    category: str | None = None,
+    search: str | None = None,
+    size: str | None = None,
+    sort: str | None = None,
+) -> list[dict[str, Any]]:
+    query = "SELECT * FROM products WHERE 1=1"
+    params: list[Any] = []
+
+    if category and category.lower() != "all":
+        query += " AND LOWER(category) = LOWER(?)"
+        params.append(category.strip())
+
+    if search:
+        term = f"%{search.strip()}%"
+        query += " AND (name LIKE ? OR description LIKE ? OR fabric LIKE ? OR color LIKE ? OR category LIKE ?)"
+        params.extend([term, term, term, term, term])
+
+    order_by = "featured DESC, id ASC"
+    if sort == "price_asc":
+        order_by = "price ASC, id ASC"
+    elif sort == "price_desc":
+        order_by = "price DESC, id ASC"
+    elif sort == "newest":
+        order_by = "id DESC"
+
+    query += f" ORDER BY {order_by}"
+
+    with get_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    products = [_serialize_product(row) for row in rows]
+    if size and size.lower() != "all":
+        size_upper = size.strip().upper()
+        products = [
+            p for p in products if any(s.upper() == size_upper for s in p.get("sizes", []))
+        ]
+    return products
+
+
+def get_product(product_id: int) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    return _serialize_product(row) if row else None
+
+
+def create_product(payload: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    base_slug = payload.get("name", "dress").lower().strip().replace("&", "and")
+    clean_slug = "".join(ch if ch.isalnum() else "-" for ch in base_slug).strip("-")
+    slug = f"{clean_slug or 'dress'}-{int(datetime.now().timestamp())}"
+
+    sizes = payload.get("sizes") or ["S", "M", "L", "XL"]
+    if isinstance(sizes, str):
+        sizes = [s.strip() for s in sizes.split(",") if s.strip()]
+
+    price = max(1, int(payload["price"]))
+    mrp = max(price, int(payload.get("mrp") or price))
+    stock = max(0, int(payload.get("stock", 10)))
+
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO products (
+                slug, name, category, price, mrp, fabric, color, care,
+                sizes_json, stock, featured, badge, image_url, description, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                slug,
+                str(payload["name"]).strip(),
+                str(payload.get("category", "Western Dresses")).strip(),
+                price,
+                mrp,
+                str(payload.get("fabric", "Premium Boutique Fabric")).strip(),
+                str(payload.get("color", "Signature Tone")).strip(),
+                str(payload.get("care", "Dry clean recommended.")).strip(),
+                json.dumps(sizes),
+                stock,
+                1 if payload.get("featured") else 0,
+                str(payload.get("badge", "New Arrival")).strip(),
+                str(payload.get("image_url", "/assets/fallback-dress.svg")).strip()
+                or "/assets/fallback-dress.svg",
+                str(payload.get("description", "")).strip(),
+                now,
+            ),
+        )
+        conn.commit()
+        new_id = cur.lastrowid
+
+    created = get_product(int(new_id))
+    assert created is not None
+    return created
+
+
+def update_product(product_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
+    existing = get_product(product_id)
+    if not existing:
+        return None
+
+    sizes = payload.get("sizes", existing["sizes"])
+    if isinstance(sizes, str):
+        sizes = [s.strip() for s in sizes.split(",") if s.strip()]
+
+    price = max(1, int(payload.get("price", existing["price"])))
+    mrp = max(price, int(payload.get("mrp", existing["mrp"])))
+    stock = max(0, int(payload.get("stock", existing["stock"])))
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE products
+            SET name = ?, category = ?, price = ?, mrp = ?, fabric = ?, color = ?,
+                care = ?, sizes_json = ?, stock = ?, featured = ?, badge = ?,
+                image_url = ?, description = ?
+            WHERE id = ?
+            """,
+            (
+                str(payload.get("name", existing["name"])).strip(),
+                str(payload.get("category", existing["category"])).strip(),
+                price,
+                mrp,
+                str(payload.get("fabric", existing["fabric"])).strip(),
+                str(payload.get("color", existing["color"])).strip(),
+                str(payload.get("care", existing["care"])).strip(),
+                json.dumps(sizes),
+                stock,
+                1 if payload.get("featured", existing["featured"]) else 0,
+                str(payload.get("badge", existing["badge"])).strip(),
+                str(payload.get("image_url", existing["image_url"])).strip()
+                or "/assets/fallback-dress.svg",
+                str(payload.get("description", existing["description"])).strip(),
+                product_id,
+            ),
+        )
+        conn.commit()
+
+    return get_product(product_id)
+
+
+def delete_product(product_id: int) -> bool:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO orders (
+                order_number, customer_name, customer_email, customer_phone,
+                address_line, city, state, pincode, items_json,
+                subtotal, discount, coupon_code, shipping_fee, tax_amount, total_amount,
+                payment_method, payment_status, order_status,
+                razorpay_order_id, razorpay_payment_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                order_data["order_number"],
+                order_data["customer_name"],
+                order_data["customer_email"],
+                order_data["customer_phone"],
+                order_data["address_line"],
+                order_data["city"],
+                order_data["state"],
+                order_data["pincode"],
+                json.dumps(order_data["items"]),
+                order_data["subtotal"],
+                order_data["discount"],
+                order_data["coupon_code"],
+                order_data["shipping_fee"],
+                order_data["tax_amount"],
+                order_data["total_amount"],
+                order_data["payment_method"],
+                order_data["payment_status"],
+                order_data["order_status"],
+                order_data.get("razorpay_order_id", ""),
+                order_data.get("razorpay_payment_id", ""),
+                now,
+            ),
+        )
+        conn.commit()
+        order_id = cur.lastrowid
+
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    return _serialize_order(row)
+
+
+def decrement_stock(items: list[dict[str, Any]]) -> None:
+    with get_connection() as conn:
+        for item in items:
+            conn.execute(
+                "UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?",
+                (int(item["quantity"]), int(item["product_id"])),
+            )
+        conn.commit()
+
+
+def mark_order_paid(
+    order_number: str,
+    razorpay_order_id: str,
+    razorpay_payment_id: str,
+) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE order_number = ?", (order_number,)
+        ).fetchone()
+        if not row:
+            return None
+
+        order = _serialize_order(row)
+        was_pending = order["payment_status"] != "PAID"
+
+        conn.execute(
+            """
+            UPDATE orders
+            SET payment_status = 'PAID',
+                order_status = 'CONFIRMED',
+                razorpay_order_id = ?,
+                razorpay_payment_id = ?
+            WHERE order_number = ?
+            """,
+            (razorpay_order_id, razorpay_payment_id, order_number),
+        )
+        conn.commit()
+
+    if was_pending:
+        decrement_stock(order["items"])
+
+    return find_order_by_number(order_number)
+
+
+def find_order_by_number(order_number: str) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE UPPER(order_number) = UPPER(?)",
+            (order_number.strip(),),
+        ).fetchone()
+    return _serialize_order(row) if row else None
+
+
+def track_orders(query: str) -> list[dict[str, Any]]:
+    cleaned = query.strip()
+    if not cleaned:
+        return []
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM orders
+            WHERE UPPER(order_number) = UPPER(?)
+               OR LOWER(customer_email) = LOWER(?)
+               OR customer_phone = ?
+            ORDER BY id DESC
+            LIMIT 10
+            """,
+            (cleaned, cleaned, cleaned),
+        ).fetchall()
+    return [_serialize_order(r) for r in rows]
+
+
+def list_all_orders() -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()
+    return [_serialize_order(r) for r in rows]
+
+
+def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | None:
+    allowed = {"PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"}
+    status_upper = new_status.strip().upper()
+    if status_upper not in allowed:
+        raise ValueError(f"Invalid status. Allowed: {', '.join(sorted(allowed))}")
+
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE orders SET order_status = ? WHERE UPPER(order_number) = UPPER(?)",
+            (status_upper, order_number.strip()),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+
+    return find_order_by_number(order_number)

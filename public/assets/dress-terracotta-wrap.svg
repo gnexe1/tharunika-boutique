@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="600" y2="800" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FAF4ED"/><stop offset="100%" stop-color="#ECDDCE"/></linearGradient>
+    <linearGradient id="g" x1="300" y1="150" x2="300" y2="635" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#B95436"/><stop offset="100%" stop-color="#87341D"/></linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect x="28" y="28" width="544" height="744" rx="16" stroke="#C5A678" stroke-width="1.4"/>
+  <path d="M244 166 L300 245 L356 166 L396 244 L366 286 C386 392 414 504 432 612 C348 638 252 638 168 612 C186 504 214 392 234 286 L204 244 Z" fill="url(#g)"/>
+  <path d="M234 294 H366" stroke="#E6B29C" stroke-width="4"/>
+  <path d="M326 294 L348 395" stroke="#E6B29C" stroke-width="4" stroke-linecap="round"/>
+  <text x="300" y="720" text-anchor="middle" fill="#87341D" font-family="Georgia, serif" font-size="20" letter-spacing="4">SATIN MIDI WRAP</text>
+  <text x="300" y="744" text-anchor="middle" fill="#8C745D" font-family="sans-serif" font-size="11" letter-spacing="3">TERRACOTTA SILK</text>
+</svg>

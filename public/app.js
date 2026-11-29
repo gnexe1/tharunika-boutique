@@ -1,0 +1,1023 @@
+(() => {
+  "use strict";
+
+  const state = {
+    config: {
+      store_name: "Tharunika",
+      free_shipping_threshold: 2999,
+      shipping_fee: 149,
+      gst_rate: 5,
+      payment_mode: "demo",
+      razorpay_key_id: "",
+    },
+    products: [],
+    filters: { category: "All", size: "All", sort: "featured", search: "" },
+    cart: loadStorage("tharunika_cart", []),
+    wishlist: loadStorage("tharunika_wishlist", []),
+    couponCode: "",
+    quote: null,
+    pendingDemoOrder: null,
+    adminPasscode: sessionStorage.getItem("tharunika_admin_passcode") || "",
+  };
+
+  function loadStorage(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveStorage(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function formatINR(amount) {
+    return "₹" + Number(amount || 0).toLocaleString("en-IN");
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  let toastTimer;
+  function showToast(message) {
+    const el = document.getElementById("toast");
+    el.textContent = message;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  async function api(url, options = {}) {
+    const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+    const res = await fetch(url, { ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function loadRazorpaySdk() {
+    return new Promise((resolve, reject) => {
+      if (window.Razorpay) return resolve(window.Razorpay);
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(window.Razorpay);
+      script.onerror = () => reject(new Error("Could not load Razorpay Checkout SDK."));
+      document.head.appendChild(script);
+    });
+  }
+
+  // ---------- Modals & Drawers ----------
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = false;
+  }
+
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  }
+
+  function openDrawer(name) {
+    document.getElementById(`${name}Backdrop`).hidden = false;
+    document.getElementById(`${name}Drawer`).hidden = false;
+  }
+
+  function closeDrawer(name) {
+    document.getElementById(`${name}Backdrop`).hidden = true;
+    document.getElementById(`${name}Drawer`).hidden = true;
+  }
+
+  // ---------- Catalog ----------
+  async function loadConfig() {
+    try {
+      state.config = await api("/api/config");
+      const modeText =
+        state.config.payment_mode === "razorpay"
+          ? "Gateway Status: Live Razorpay Active"
+          : "Gateway Status: Razorpay Test Mode Active";
+      document.getElementById("paymentModeFooter").innerHTML = `<span>${escapeHtml(modeText)}</span>`;
+      const hint = document.getElementById("razorpayModeHint");
+      if (hint) {
+        hint.textContent =
+          state.config.payment_mode === "razorpay"
+            ? "Live encrypted Razorpay checkout with UPI, Cards & Net Banking."
+            : "Runs Razorpay Test Mode right now (add live keys in .env to go live).";
+      }
+    } catch {
+      // Keep default config
+    }
+  }
+
+  async function fetchProducts() {
+    const params = new URLSearchParams();
+    if (state.filters.category !== "All") params.set("category", state.filters.category);
+    if (state.filters.size !== "All") params.set("size", state.filters.size);
+    if (state.filters.sort) params.set("sort", state.filters.sort);
+    if (state.filters.search.trim()) params.set("search", state.filters.search.trim());
+
+    const grid = document.getElementById("productGrid");
+    try {
+      const data = await api(`/api/products?${params.toString()}`);
+      state.products = data.products || [];
+      renderProducts();
+    } catch (err) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderProducts() {
+    const grid = document.getElementById("productGrid");
+    const countEl = document.getElementById("catalogCount");
+    countEl.textContent = `Showing ${state.products.length} curated women's dress${state.products.length === 1 ? "" : "es"}`;
+
+    if (!state.products.length) {
+      grid.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1">
+          <p>No dresses matched your filters. Try clearing your search or choosing another category.</p>
+        </div>`;
+      return;
+    }
+
+    grid.innerHTML = state.products
+      .map((p) => {
+        const discountPct = p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0;
+        const wished = state.wishlist.includes(p.id);
+        const outOfStock = p.stock <= 0;
+        return `
+          <article class="product-card">
+            <div class="product-media" data-open-product="${p.id}">
+              <img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.onerror=null;this.src='/assets/fallback-dress.svg';" />
+              ${p.badge ? `<span class="product-badge">${escapeHtml(p.badge)}</span>` : ""}
+              <button class="wishlist-toggle ${wished ? "active" : ""}" data-toggle-wishlist="${p.id}" aria-label="Toggle wishlist">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="${wished ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.9"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+              </button>
+            </div>
+            <div class="product-info">
+              <span class="product-cat">${escapeHtml(p.category)}</span>
+              <h3 class="product-title" data-open-product="${p.id}">${escapeHtml(p.name)}</h3>
+              <span class="product-fabric">${escapeHtml(p.fabric)}</span>
+              <div class="price-row">
+                <span class="price-now">${formatINR(p.price)}</span>
+                ${p.mrp > p.price ? `<span class="price-mrp">${formatINR(p.mrp)}</span>` : ""}
+                ${discountPct > 0 ? `<span class="price-off">${discountPct}% OFF</span>` : ""}
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-outline" data-open-product="${p.id}">Details</button>
+                <button class="btn btn-primary" data-quick-add="${p.id}" ${outOfStock ? "disabled" : ""}>
+                  ${outOfStock ? "Sold Out" : "Add to Bag"}
+                </button>
+              </div>
+            </div>
+          </article>`;
+      })
+      .join("");
+  }
+
+  function openProductDetail(productId) {
+    const p = state.products.find((item) => item.id === productId);
+    if (!p) return;
+    const defaultSize = (p.sizes && p.sizes[0]) || "Free Size";
+    const discountPct = p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0;
+
+    document.getElementById("productModalBody").innerHTML = `
+      <div class="pm-grid">
+        <img class="pm-img" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='/assets/fallback-dress.svg';" />
+        <div>
+          <span class="product-cat">${escapeHtml(p.category)}</span>
+          <h3 id="pmTitle">${escapeHtml(p.name)}</h3>
+          <div class="price-row" style="margin:8px 0 14px">
+            <span class="price-now" style="font-size:1.35rem">${formatINR(p.price)}</span>
+            ${p.mrp > p.price ? `<span class="price-mrp">${formatINR(p.mrp)}</span>` : ""}
+            ${discountPct > 0 ? `<span class="price-off">Save ${discountPct}%</span>` : ""}
+          </div>
+          <p style="color:var(--ink-muted);margin:0 0 14px">${escapeHtml(p.description)}</p>
+
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-size:0.86rem">Select Size</strong>
+            <button type="button" class="link-btn" style="color:var(--accent);font-size:0.82rem" id="pmSizeGuideLink">Size Guide</button>
+          </div>
+          <div class="size-pills" id="pmSizePills">
+            ${(p.sizes || ["Free Size"])
+              .map(
+                (sz, idx) =>
+                  `<button type="button" class="size-pill ${idx === 0 ? "active" : ""}" data-select-size="${escapeHtml(sz)}">${escapeHtml(sz)}</button>`
+              )
+              .join("")}
+          </div>
+
+          <div class="pm-specs">
+            <div><strong>Fabric:</strong> ${escapeHtml(p.fabric)}</div>
+            <div><strong>Color:</strong> ${escapeHtml(p.color)}</div>
+            <div><strong>Care:</strong> ${escapeHtml(p.care)}</div>
+            <div><strong>Availability:</strong> ${p.stock > 0 ? `${p.stock} piece(s) ready to ship` : "Currently sold out"}</div>
+          </div>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" style="flex:1" id="pmAddBtn" ${p.stock <= 0 ? "disabled" : ""}>
+              ${p.stock <= 0 ? "Sold Out" : "Add to Shopping Bag"}
+            </button>
+            <button type="button" class="btn btn-outline" id="pmBuyNowBtn" ${p.stock <= 0 ? "disabled" : ""}>
+              Buy Now
+            </button>
+          </div>
+        </div>
+      </div>`;
+
+    let selectedSize = defaultSize;
+    document.querySelectorAll("#pmSizePills .size-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#pmSizePills .size-pill").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedSize = btn.dataset.selectSize;
+      });
+    });
+
+    document.getElementById("pmSizeGuideLink")?.addEventListener("click", () => openModal("sizeGuideModal"));
+    document.getElementById("pmAddBtn")?.addEventListener("click", () => {
+      addToCart(p, selectedSize);
+      closeModal("productModal");
+      openDrawer("cart");
+    });
+    document.getElementById("pmBuyNowBtn")?.addEventListener("click", () => {
+      addToCart(p, selectedSize);
+      closeModal("productModal");
+      openCheckout();
+    });
+
+    openModal("productModal");
+  }
+
+  // ---------- Wishlist ----------
+  function toggleWishlist(productId) {
+    const idx = state.wishlist.indexOf(productId);
+    if (idx >= 0) {
+      state.wishlist.splice(idx, 1);
+      showToast("Removed from wishlist.");
+    } else {
+      state.wishlist.push(productId);
+      showToast("Saved to your wishlist.");
+    }
+    saveStorage("tharunika_wishlist", state.wishlist);
+    updateHeaderBadges();
+    renderProducts();
+    renderWishlistDrawer();
+  }
+
+  function renderWishlistDrawer() {
+    const box = document.getElementById("wishlistItemsContainer");
+    const items = state.products.filter((p) => state.wishlist.includes(p.id));
+    if (!items.length) {
+      box.innerHTML = `<div class="empty-state"><p>Your wishlist is empty. Tap the heart on any dress to save it here.</p></div>`;
+      return;
+    }
+    box.innerHTML = items
+      .map(
+        (p) => `
+        <div class="cart-item">
+          <img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='/assets/fallback-dress.svg';" />
+          <div>
+            <strong>${escapeHtml(p.name)}</strong>
+            <div style="font-size:0.84rem;color:var(--ink-muted)">${formatINR(p.price)}</div>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button class="btn btn-primary btn-sm" data-wish-to-bag="${p.id}">Move to Bag</button>
+              <button class="btn btn-outline btn-sm" data-toggle-wishlist="${p.id}">Remove</button>
+            </div>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  // ---------- Shopping Bag ----------
+  function addToCart(product, size) {
+    const chosenSize = size || (product.sizes && product.sizes[0]) || "Free Size";
+    const existing = state.cart.find((c) => c.product_id === product.id && c.size === chosenSize);
+    if (existing) {
+      if (existing.quantity < Math.min(10, product.stock)) {
+        existing.quantity += 1;
+      } else {
+        showToast("Maximum available quantity reached for this dress.");
+        return;
+      }
+    } else {
+      state.cart.push({
+        product_id: product.id,
+        name: product.name,
+        price: product.price,
+        image_url: product.image_url,
+        size: chosenSize,
+        quantity: 1,
+      });
+    }
+    saveStorage("tharunika_cart", state.cart);
+    updateHeaderBadges();
+    refreshCartQuote();
+    showToast(`Added ${product.name} (${chosenSize}) to bag.`);
+  }
+
+  function updateCartQty(productId, size, delta) {
+    const idx = state.cart.findIndex((c) => c.product_id === productId && c.size === size);
+    if (idx < 0) return;
+    state.cart[idx].quantity += delta;
+    if (state.cart[idx].quantity <= 0) {
+      state.cart.splice(idx, 1);
+    }
+    saveStorage("tharunika_cart", state.cart);
+    updateHeaderBadges();
+    refreshCartQuote();
+  }
+
+  function updateHeaderBadges() {
+    const totalQty = state.cart.reduce((sum, item) => sum + item.quantity, 0);
+    document.getElementById("cartCount").textContent = String(totalQty);
+    document.getElementById("wishlistCount").textContent = String(state.wishlist.length);
+  }
+
+  async function refreshCartQuote() {
+    const container = document.getElementById("cartItemsContainer");
+    const footer = document.getElementById("cartFooter");
+    const feedback = document.getElementById("couponFeedback");
+
+    if (!state.cart.length) {
+      state.quote = null;
+      container.innerHTML = `<div class="empty-state"><p>Your shopping bag is currently empty.</p><p>Explore our sarees, lehengas, kurtis, and evening gowns to begin.</p></div>`;
+      footer.hidden = true;
+      return;
+    }
+
+    footer.hidden = false;
+    container.innerHTML = state.cart
+      .map(
+        (item) => `
+        <div class="cart-item">
+          <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.name)}" onerror="this.onerror=null;this.src='/assets/fallback-dress.svg';" />
+          <div>
+            <strong>${escapeHtml(item.name)}</strong>
+            <div style="font-size:0.82rem;color:var(--ink-muted)">Size: ${escapeHtml(item.size)} &bull; ${formatINR(item.price)}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div class="qty-controls">
+                <button type="button" data-qty-dec="${item.product_id}|${escapeHtml(item.size)}">&minus;</button>
+                <span>${item.quantity}</span>
+                <button type="button" data-qty-inc="${item.product_id}|${escapeHtml(item.size)}">+</button>
+              </div>
+              <strong>${formatINR(item.price * item.quantity)}</strong>
+            </div>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    try {
+      const quote = await api("/api/cart/quote", {
+        method: "POST",
+        body: JSON.stringify({
+          items: state.cart.map((c) => ({ product_id: c.product_id, size: c.size, quantity: c.quantity })),
+          coupon_code: state.couponCode,
+        }),
+      });
+      state.quote = quote;
+      feedback.style.color = "var(--success)";
+      feedback.textContent = quote.coupon_code
+        ? `Coupon ${quote.coupon_code} applied — you saved ${formatINR(quote.discount)}!`
+        : "";
+      renderTotalsInto("cartTotals", quote);
+    } catch (err) {
+      feedback.style.color = "var(--danger)";
+      feedback.textContent = err.message;
+      if (state.couponCode) {
+        state.couponCode = "";
+        try {
+          const fallbackQuote = await api("/api/cart/quote", {
+            method: "POST",
+            body: JSON.stringify({
+              items: state.cart.map((c) => ({ product_id: c.product_id, size: c.size, quantity: c.quantity })),
+              coupon_code: "",
+            }),
+          });
+          state.quote = fallbackQuote;
+          renderTotalsInto("cartTotals", fallbackQuote);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  function renderTotalsInto(elId, q) {
+    const el = document.getElementById(elId);
+    if (!el || !q) return;
+    el.innerHTML = `
+      <div class="total-line"><span>Subtotal</span><span>${formatINR(q.subtotal)}</span></div>
+      ${q.discount > 0 ? `<div class="total-line" style="color:var(--success)"><span>Coupon (${escapeHtml(q.coupon_code)})</span><span>&minus; ${formatINR(q.discount)}</span></div>` : ""}
+      <div class="total-line"><span>Shipping</span><span>${q.shipping_fee === 0 ? "FREE" : formatINR(q.shipping_fee)}</span></div>
+      <div class="total-line"><span>GST (${state.config.gst_rate}%)</span><span>${formatINR(q.tax_amount)}</span></div>
+      <div class="total-line grand"><span>Total Payable</span><span>${formatINR(q.total_amount)}</span></div>
+    `;
+  }
+
+  // ---------- Checkout & Payment Gateway ----------
+  async function openCheckout() {
+    if (!state.cart.length) {
+      showToast("Add at least one dress to your bag first.");
+      return;
+    }
+    await refreshCartQuote();
+    if (!state.quote) return;
+
+    closeDrawer("cart");
+    document.getElementById("checkoutError").textContent = "";
+    document.getElementById("checkoutSummaryItems").innerHTML = state.quote.items
+      .map(
+        (i) => `
+        <div class="summary-row">
+          <span>${escapeHtml(i.name)} (${escapeHtml(i.size)}) &times; ${i.quantity}</span>
+          <strong>${formatINR(i.line_total)}</strong>
+        </div>`
+      )
+      .join("");
+    renderTotalsInto("checkoutSummaryTotals", state.quote);
+    openModal("checkoutModal");
+  }
+
+  async function handleCheckoutSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const errorEl = document.getElementById("checkoutError");
+    const submitBtn = document.getElementById("placeOrderBtn");
+    errorEl.textContent = "";
+
+    const fd = new FormData(form);
+    const customer = {
+      name: String(fd.get("name") || "").trim(),
+      email: String(fd.get("email") || "").trim(),
+      phone: String(fd.get("phone") || "").trim(),
+      address_line: String(fd.get("address_line") || "").trim(),
+      city: String(fd.get("city") || "").trim(),
+      state: String(fd.get("state") || "").trim(),
+      pincode: String(fd.get("pincode") || "").trim(),
+    };
+    const paymentMethod = String(fd.get("payment_method") || "RAZORPAY");
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Processing...";
+
+    try {
+      const res = await api("/api/payments/create-order", {
+        method: "POST",
+        body: JSON.stringify({
+          customer,
+          items: state.cart.map((c) => ({ product_id: c.product_id, size: c.size, quantity: c.quantity })),
+          coupon_code: state.couponCode,
+          payment_method: paymentMethod,
+        }),
+      });
+
+      if (!res.payment_required) {
+        completeOrderSuccess(res.order);
+        return;
+      }
+
+      if (res.razorpay.mode === "razorpay") {
+        await launchLiveRazorpay(res.order, res.razorpay);
+      } else {
+        state.pendingDemoOrder = { order: res.order, razorpay: res.razorpay };
+        document.getElementById("demoPayAmount").textContent = formatINR(res.order.total_amount);
+        document.getElementById("demoPayOrderRef").textContent = `Order ${res.order.order_number} • ${res.razorpay.id}`;
+        closeModal("checkoutModal");
+        openModal("demoPayModal");
+      }
+    } catch (err) {
+      errorEl.textContent = err.message;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Pay & Place Order";
+    }
+  }
+
+  async function launchLiveRazorpay(order, rp) {
+    const RazorpayCtor = await loadRazorpaySdk();
+    const options = {
+      key: rp.key_id,
+      amount: rp.amount,
+      currency: rp.currency,
+      name: "Tharunika Women's Atelier",
+      description: `Order ${order.order_number}`,
+      order_id: rp.id,
+      prefill: {
+        name: order.customer_name,
+        email: order.customer_email,
+        contact: order.customer_phone,
+      },
+      theme: { color: "#7A2E3A" },
+      handler: async (response) => {
+        try {
+          const verified = await api("/api/payments/verify", {
+            method: "POST",
+            body: JSON.stringify({
+              order_number: order.order_number,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          });
+          completeOrderSuccess(verified.order);
+        } catch (err) {
+          document.getElementById("checkoutError").textContent = err.message;
+        }
+      },
+    };
+    const rzp = new RazorpayCtor(options);
+    rzp.open();
+  }
+
+  async function confirmDemoPayment() {
+    if (!state.pendingDemoOrder) return;
+    const btn = document.getElementById("confirmDemoPayBtn");
+    btn.disabled = true;
+    btn.textContent = "Verifying Signature...";
+    try {
+      const { order, razorpay } = state.pendingDemoOrder;
+      const verified = await api("/api/payments/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          order_number: order.order_number,
+          razorpay_order_id: razorpay.id,
+          demo_approve: true,
+        }),
+      });
+      state.pendingDemoOrder = null;
+      closeModal("demoPayModal");
+      completeOrderSuccess(verified.order);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Simulate Successful Payment";
+    }
+  }
+
+  function completeOrderSuccess(order) {
+    state.cart = [];
+    state.couponCode = "";
+    saveStorage("tharunika_cart", []);
+    updateHeaderBadges();
+    refreshCartQuote();
+    fetchProducts();
+    closeModal("checkoutModal");
+
+    document.getElementById("confirmationBody").innerHTML = `
+      <div style="text-align:center;margin-bottom:18px">
+        <span class="status-pill CONFIRMED" style="font-size:0.82rem;padding:6px 14px">Order Confirmed</span>
+        <h3 id="cfTitle" style="margin-top:10px">Thank you, ${escapeHtml(order.customer_name)}!</h3>
+        <p class="modal-sub" style="margin-bottom:6px">Your order <strong>${escapeHtml(order.order_number)}</strong> has been received.</p>
+        ${order.razorpay_payment_id ? `<small style="color:var(--ink-muted)">Payment Reference: ${escapeHtml(order.razorpay_payment_id)}</small>` : ""}
+      </div>
+      <div class="order-card">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <span><strong>Payment:</strong> ${escapeHtml(order.payment_method)} (${escapeHtml(order.payment_status)})</span>
+          <span><strong>Total:</strong> ${formatINR(order.total_amount)}</span>
+        </div>
+        <div style="font-size:0.86rem;color:var(--ink-muted);margin-bottom:10px">
+          <strong>Delivering to:</strong> ${escapeHtml(order.address_line)}, ${escapeHtml(order.city)}, ${escapeHtml(order.state)} - ${escapeHtml(order.pincode)}
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:10px;display:grid;gap:6px;font-size:0.86rem">
+          ${order.items
+            .map(
+              (i) => `<div class="summary-row"><span>${escapeHtml(i.name)} (${escapeHtml(i.size)}) &times; ${i.quantity}</span><strong>${formatINR(i.line_total)}</strong></div>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:18px;justify-content:flex-end">
+        <button class="btn btn-outline btn-sm" onclick="window.print()">Print Receipt</button>
+        <button class="btn btn-primary btn-sm" data-close-modal="confirmationModal">Continue Shopping</button>
+      </div>`;
+
+    openModal("confirmationModal");
+  }
+
+  // ---------- Order Tracking ----------
+  async function handleTrackSubmit(event) {
+    event.preventDefault();
+    const q = document.getElementById("trackQueryInput").value.trim();
+    const box = document.getElementById("trackResults");
+    if (!q) return;
+    box.innerHTML = `<p style="color:var(--ink-muted)">Searching orders...</p>`;
+    try {
+      const res = await api(`/api/orders/track?q=${encodeURIComponent(q)}`);
+      if (!res.orders.length) {
+        box.innerHTML = `<div class="empty-state">No orders found for "${escapeHtml(q)}".</div>`;
+        return;
+      }
+      const steps = ["PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED"];
+      box.innerHTML = res.orders
+        .map((o) => {
+          const currentIdx = steps.indexOf(o.order_status);
+          return `
+            <div class="order-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong>${escapeHtml(o.order_number)}</strong>
+                <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(o.order_status)}</span>
+              </div>
+              <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
+                ${escapeHtml(o.customer_name)} &bull; ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
+              </div>
+              <div class="timeline">
+                ${steps
+                  .map((s, idx) => `<div class="timeline-step ${currentIdx >= idx ? "done" : ""}">${s}</div>`)
+                  .join("")}
+              </div>
+              <div style="font-size:0.82rem;color:var(--ink-muted)">
+                ${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) × ${i.quantity}`).join(", ")}
+              </div>
+            </div>`;
+        })
+        .join("");
+    } catch (err) {
+      box.innerHTML = `<p class="error-msg">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  // ---------- Admin Studio ----------
+  function openAdminModal() {
+    openModal("adminModal");
+    if (state.adminPasscode) {
+      showAdminWorkspace();
+    } else {
+      document.getElementById("adminLoginForm").hidden = false;
+      document.getElementById("adminWorkspace").hidden = true;
+      document.getElementById("adminLogoutBtn").hidden = true;
+    }
+  }
+
+  async function handleAdminLogin(event) {
+    event.preventDefault();
+    const input = document.getElementById("adminPasscodeInput");
+    const errEl = document.getElementById("adminLoginError");
+    errEl.textContent = "";
+    try {
+      await api("/api/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ passcode: input.value }),
+      });
+      state.adminPasscode = input.value;
+      sessionStorage.setItem("tharunika_admin_passcode", input.value);
+      input.value = "";
+      showAdminWorkspace();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  async function showAdminWorkspace() {
+    document.getElementById("adminLoginForm").hidden = true;
+    document.getElementById("adminWorkspace").hidden = false;
+    document.getElementById("adminLogoutBtn").hidden = false;
+    await loadAdminData();
+  }
+
+  async function loadAdminData() {
+    try {
+      const [ordersData, productsData] = await Promise.all([
+        api("/api/admin/orders", { headers: { "X-Admin-Passcode": state.adminPasscode } }),
+        api("/api/products"),
+      ]);
+      const { stats, orders } = ordersData;
+      document.getElementById("adminKpis").innerHTML = `
+        <div class="kpi-card"><span>Revenue</span><strong>${formatINR(stats.total_revenue)}</strong></div>
+        <div class="kpi-card"><span>Total Orders</span><strong>${stats.total_orders}</strong></div>
+        <div class="kpi-card"><span>Active Dresses</span><strong>${stats.total_products}</strong></div>
+        <div class="kpi-card"><span>Low Stock (&le;5)</span><strong>${stats.low_stock_count}</strong></div>`;
+
+      renderAdminOrders(orders);
+      renderAdminProducts(productsData.products || []);
+    } catch (err) {
+      showToast(err.message);
+      state.adminPasscode = "";
+      sessionStorage.removeItem("tharunika_admin_passcode");
+      document.getElementById("adminLoginForm").hidden = false;
+      document.getElementById("adminWorkspace").hidden = true;
+    }
+  }
+
+  function renderAdminOrders(orders) {
+    const panel = document.getElementById("adminTabOrders");
+    if (!orders.length) {
+      panel.innerHTML = `<div class="empty-state">No orders placed yet. Place a test order from the storefront to see it appear here.</div>`;
+      return;
+    }
+    const statuses = ["PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"];
+    panel.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            ${orders
+              .map(
+                (o) => `
+                <tr>
+                  <td><strong>${escapeHtml(o.order_number)}</strong></td>
+                  <td>${escapeHtml(o.customer_name)}<br/><small style="color:var(--ink-muted)">${escapeHtml(o.customer_phone)} • ${escapeHtml(o.city)}</small></td>
+                  <td>${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) ×${i.quantity}`).join("<br/>")}</td>
+                  <td><strong>${formatINR(o.total_amount)}</strong></td>
+                  <td><span class="status-pill ${escapeHtml(o.payment_status)}">${escapeHtml(o.payment_method)} / ${escapeHtml(o.payment_status)}</span></td>
+                  <td>
+                    <select data-admin-order-status="${escapeHtml(o.order_number)}">
+                      ${statuses.map((s) => `<option value="${s}" ${s === o.order_status ? "selected" : ""}>${s}</option>`).join("")}
+                    </select>
+                  </td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function renderAdminProducts(products) {
+    const panel = document.getElementById("adminTabProducts");
+    panel.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Dress</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            ${products
+              .map(
+                (p) => `
+                <tr>
+                  <td><strong>${escapeHtml(p.name)}</strong><br/><small style="color:var(--ink-muted)">${escapeHtml(p.fabric)}</small></td>
+                  <td>${escapeHtml(p.category)}</td>
+                  <td>${formatINR(p.price)}</td>
+                  <td>
+                    <input type="number" min="0" value="${p.stock}" style="width:72px;padding:4px 8px;border:1px solid var(--border);border-radius:8px" data-admin-stock-input="${p.id}" />
+                  </td>
+                  <td style="display:flex;gap:6px">
+                    <button class="btn btn-outline btn-sm" data-admin-save-stock="${p.id}">Update</button>
+                    <button class="btn btn-outline btn-sm" style="border-color:var(--danger);color:var(--danger)" data-admin-del-product="${p.id}">Delete</button>
+                  </td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  async function handleAddProduct(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const msg = document.getElementById("addProductMsg");
+    const fd = new FormData(form);
+    const payload = {
+      name: fd.get("name"),
+      category: fd.get("category"),
+      price: Number(fd.get("price")),
+      mrp: Number(fd.get("mrp") || fd.get("price")),
+      fabric: fd.get("fabric"),
+      color: fd.get("color"),
+      sizes: fd.get("sizes"),
+      stock: Number(fd.get("stock")),
+      badge: fd.get("badge"),
+      image_url: fd.get("image_url") || "/assets/fallback-dress.svg",
+      care: fd.get("care"),
+      description: fd.get("description"),
+      featured: fd.get("featured") === "on",
+    };
+
+    try {
+      await api("/api/products", {
+        method: "POST",
+        headers: { "X-Admin-Passcode": state.adminPasscode },
+        body: JSON.stringify(payload),
+      });
+      form.reset();
+      msg.style.color = "var(--success)";
+      msg.textContent = "Dress added to storefront!";
+      await Promise.all([loadAdminData(), fetchProducts()]);
+      showToast("New dress published to storefront.");
+    } catch (err) {
+      msg.style.color = "var(--danger)";
+      msg.textContent = err.message;
+    }
+  }
+
+  // ---------- Event Wiring ----------
+  function setCategory(cat) {
+    state.filters.category = cat;
+    document.getElementById("categoryFilter").value = cat;
+    document.querySelectorAll("[data-nav-category]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.navCategory === cat);
+    });
+    fetchProducts();
+  }
+
+  function bindEvents() {
+    document.getElementById("yearSpan").textContent = String(new Date().getFullYear());
+
+    document.querySelectorAll("[data-nav-category]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setCategory(btn.dataset.navCategory);
+        document.getElementById("catalog").scrollIntoView({ behavior: "smooth" });
+      });
+    });
+
+    document.querySelectorAll("[data-cat-tile]").forEach((tile) => {
+      tile.addEventListener("click", () => {
+        setCategory(tile.dataset.catTile);
+        document.getElementById("catalog").scrollIntoView({ behavior: "smooth" });
+      });
+    });
+
+    let searchDebounce;
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => {
+        state.filters.search = e.target.value;
+        fetchProducts();
+      }, 220);
+    });
+
+    document.getElementById("categoryFilter").addEventListener("change", (e) => setCategory(e.target.value));
+    document.getElementById("sizeFilter").addEventListener("change", (e) => {
+      state.filters.size = e.target.value;
+      fetchProducts();
+    });
+    document.getElementById("sortFilter").addEventListener("change", (e) => {
+      state.filters.sort = e.target.value;
+      fetchProducts();
+    });
+
+    document.querySelectorAll("[data-copy-code]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const code = chip.dataset.copyCode;
+        state.couponCode = code;
+        document.getElementById("couponInput").value = code;
+        refreshCartQuote();
+        showToast(`Coupon ${code} ready in your bag!`);
+      });
+    });
+
+    // Global delegated clicks
+    document.addEventListener("click", async (e) => {
+      const target = e.target.closest("button, [data-open-product]");
+      if (!target) return;
+
+      if (target.dataset.closeModal) return closeModal(target.dataset.closeModal);
+      if (target.dataset.closeDrawer) return closeDrawer(target.dataset.closeDrawer);
+
+      if (target.dataset.toggleWishlist) {
+        e.stopPropagation();
+        return toggleWishlist(Number(target.dataset.toggleWishlist));
+      }
+      if (target.dataset.quickAdd) {
+        e.stopPropagation();
+        const p = state.products.find((item) => item.id === Number(target.dataset.quickAdd));
+        if (p) addToCart(p);
+        return;
+      }
+      if (target.dataset.wishToBag) {
+        const p = state.products.find((item) => item.id === Number(target.dataset.wishToBag));
+        if (p) {
+          addToCart(p);
+          closeDrawer("wishlist");
+          openDrawer("cart");
+        }
+        return;
+      }
+      if (target.dataset.openProduct) {
+        return openProductDetail(Number(target.dataset.openProduct));
+      }
+      if (target.dataset.qtyDec) {
+        const [id, sz] = target.dataset.qtyDec.split("|");
+        return updateCartQty(Number(id), sz, -1);
+      }
+      if (target.dataset.qtyInc) {
+        const [id, sz] = target.dataset.qtyInc.split("|");
+        return updateCartQty(Number(id), sz, 1);
+      }
+
+      if (target.dataset.adminTab) {
+        const tab = target.dataset.adminTab;
+        document.querySelectorAll("[data-admin-tab]").forEach((b) => b.classList.toggle("active", b.dataset.adminTab === tab));
+        document.getElementById("adminTabOrders").hidden = tab !== "orders";
+        document.getElementById("adminTabProducts").hidden = tab !== "products";
+        document.getElementById("adminTabAddProduct").hidden = tab !== "addProduct";
+        return;
+      }
+
+      if (target.dataset.adminSaveStock) {
+        const id = Number(target.dataset.adminSaveStock);
+        const input = document.querySelector(`[data-admin-stock-input="${id}"]`);
+        if (!input) return;
+        try {
+          await api(`/api/products/${id}`, {
+            method: "PUT",
+            headers: { "X-Admin-Passcode": state.adminPasscode },
+            body: JSON.stringify({ stock: Number(input.value) }),
+          });
+          showToast("Stock updated.");
+          await Promise.all([loadAdminData(), fetchProducts()]);
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      if (target.dataset.adminDelProduct) {
+        const id = Number(target.dataset.adminDelProduct);
+        if (!window.confirm("Remove this dress from the catalog?")) return;
+        try {
+          await api(`/api/products/${id}`, {
+            method: "DELETE",
+            headers: { "X-Admin-Passcode": state.adminPasscode },
+          });
+          showToast("Dress removed.");
+          await Promise.all([loadAdminData(), fetchProducts()]);
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+
+    document.addEventListener("change", async (e) => {
+      const sel = e.target.closest("[data-admin-order-status]");
+      if (!sel) return;
+      const orderNum = sel.dataset.adminOrderStatus;
+      try {
+        await api(`/api/admin/orders/${encodeURIComponent(orderNum)}/status`, {
+          method: "PATCH",
+          headers: { "X-Admin-Passcode": state.adminPasscode },
+          body: JSON.stringify({ order_status: sel.value }),
+        });
+        showToast(`Order ${orderNum} marked ${sel.value}.`);
+        await loadAdminData();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById("openCartBtn").addEventListener("click", () => {
+      refreshCartQuote();
+      openDrawer("cart");
+    });
+    document.getElementById("cartBackdrop").addEventListener("click", () => closeDrawer("cart"));
+    document.getElementById("openWishlistBtn").addEventListener("click", () => {
+      renderWishlistDrawer();
+      openDrawer("wishlist");
+    });
+    document.getElementById("wishlistBackdrop").addEventListener("click", () => closeDrawer("wishlist"));
+
+    document.getElementById("applyCouponBtn").addEventListener("click", () => {
+      state.couponCode = document.getElementById("couponInput").value.trim().toUpperCase();
+      refreshCartQuote();
+    });
+    document.getElementById("proceedCheckoutBtn").addEventListener("click", openCheckout);
+    document.getElementById("checkoutForm").addEventListener("submit", handleCheckoutSubmit);
+    document.getElementById("confirmDemoPayBtn").addEventListener("click", confirmDemoPayment);
+
+    document.getElementById("openTrackBtn").addEventListener("click", () => openModal("trackModal"));
+    document.getElementById("footerTrackBtn").addEventListener("click", () => openModal("trackModal"));
+    document.getElementById("trackForm").addEventListener("submit", handleTrackSubmit);
+
+    document.getElementById("heroSizeGuideBtn").addEventListener("click", () => openModal("sizeGuideModal"));
+    document.getElementById("footerSizeBtn").addEventListener("click", () => openModal("sizeGuideModal"));
+
+    document.getElementById("openAdminBtn").addEventListener("click", openAdminModal);
+    document.getElementById("adminLoginForm").addEventListener("submit", handleAdminLogin);
+    document.getElementById("addProductForm").addEventListener("submit", handleAddProduct);
+    document.getElementById("adminLogoutBtn").addEventListener("click", () => {
+      state.adminPasscode = "";
+      sessionStorage.removeItem("tharunika_admin_passcode");
+      document.getElementById("adminLoginForm").hidden = false;
+      document.getElementById("adminWorkspace").hidden = true;
+      document.getElementById("adminLogoutBtn").hidden = true;
+    });
+  }
+
+  async function init() {
+    bindEvents();
+    updateHeaderBadges();
+    await Promise.all([loadConfig(), fetchProducts()]);
+    refreshCartQuote();
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

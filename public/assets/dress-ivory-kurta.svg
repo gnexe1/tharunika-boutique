@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="600" y2="800" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F6F1E9"/><stop offset="100%" stop-color="#E5DACB"/></linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect x="28" y="28" width="544" height="744" rx="16" stroke="#C5A678" stroke-width="1.4"/>
+  <path d="M248 164 L352 164 L384 260 L356 276 L372 560 L228 560 L244 276 L216 260 Z" fill="#FDFBF7" stroke="#D7C3A1" stroke-width="2"/>
+  <rect x="248" y="560" width="44" height="92" fill="#F6F0E6" stroke="#D7C3A1" stroke-width="1.5"/>
+  <rect x="308" y="560" width="44" height="92" fill="#F6F0E6" stroke="#D7C3A1" stroke-width="1.5"/>
+  <path d="M300 168 V248" stroke="#C5A059" stroke-width="4"/>
+  <path d="M228 548 H372" stroke="#C5A059" stroke-width="4"/>
+  <text x="300" y="720" text-anchor="middle" fill="#5A4A3A" font-family="Georgia, serif" font-size="20" letter-spacing="4">CHANDERI KURTA</text>
+  <text x="300" y="744" text-anchor="middle" fill="#8C745D" font-family="sans-serif" font-size="11" letter-spacing="3">IVORY &amp; GOTTA PATTI</text>
+</svg>
