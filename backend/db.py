@@ -497,7 +497,8 @@ def _initialize_db() -> None:
         )
         conn.execute(
             "UPDATE settings SET value = REPLACE(value, 'THARUNIKA10', 'FIRSTORDER') "
-            "WHERE key = 'announcement' AND value LIKE '%THARUNIKA10%'"
+            "WHERE key = 'announcement' AND value LIKE ?",
+            ("%THARUNIKA10%",),
         )
 
         admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
