@@ -335,14 +335,19 @@ def init_db() -> None:
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
-        admin_email = os.environ.get("ADMIN_EMAIL", "admin@tharunika.in").strip().lower() or "admin@tharunika.in"
+        admin_email = os.environ.get("ADMIN_EMAIL", "gokkulnath9120@gmail.com").strip().lower() or "gokkulnath9120@gmail.com"
         admin_password = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSCODE", "tharunika2026")).strip() or "tharunika2026"
-        if not conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (admin_email,)).fetchone():
+        existing_admin = conn.execute("SELECT id, role FROM users WHERE LOWER(email) = LOWER(?)", (admin_email,)).fetchone()
+        if not existing_admin:
             now = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
                 ("Tharunika Admin", admin_email, "9876543210", hash_password(admin_password), now),
             )
+            conn.commit()
+        elif existing_admin["role"] != "admin":
+            conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing_admin["id"],))
+            conn.execute("UPDATE sessions SET role = 'admin' WHERE user_id = ?", (existing_admin["id"],))
             conn.commit()
 
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]

@@ -7,7 +7,9 @@ services:
     envVars:
       - key: PORT
         value: "10000"
-      - key: ADMIN_PASSCODE
+      - key: ADMIN_EMAIL
+        value: "gokkulnath9120@gmail.com"
+      - key: ADMIN_PASSWORD
         sync: false
       - key: RAZORPAY_KEY_ID
         sync: false

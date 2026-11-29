@@ -277,7 +277,7 @@ class TharunikaStoreTest(unittest.TestCase):
         status, alogin = handle_api_request(
             "POST",
             "/api/auth/login",
-            body={"email": "admin@tharunika.in", "password": "tharunika2026"},
+            body={"email": "gokkulnath9120@gmail.com", "password": "tharunika2026"},
         )
         self.assertEqual(status, 200)
         self.assertEqual(alogin["user"]["role"], "admin")
