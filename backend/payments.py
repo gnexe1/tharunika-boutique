@@ -7,10 +7,15 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode
 from typing import Any
+
+import qrcode
+from qrcode.image.svg import SvgPathImage
 
 from backend.db import COUPONS, get_product
 
@@ -18,6 +23,29 @@ FREE_SHIPPING_THRESHOLD = 2999
 FLAT_SHIPPING_FEE = 149
 GST_RATE = 0.05  # 5% GST on apparel
 _DEMO_SIGNING_SECRET = secrets.token_bytes(32)
+DEFAULT_UPI_VPA = "gokkulnath9102@okaxis"
+
+
+def create_upi_payment_details(amount_inr: int, order_number: str) -> dict[str, str]:
+    vpa = os.environ.get("UPI_VPA", DEFAULT_UPI_VPA).strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}", vpa):
+        raise RuntimeError("UPI_VPA must be a valid merchant UPI ID.")
+    params = urlencode(
+        {
+            "pa": vpa,
+            "pn": "The Style Muse",
+            "am": f"{int(amount_inr):.2f}",
+            "cu": "INR",
+            "tn": f"The Style Muse order {order_number}",
+            "tr": order_number,
+        }
+    )
+    upi_uri = f"upi://pay?{params}"
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
+    qr.add_data(upi_uri)
+    qr.make(fit=True)
+    svg = qr.make_image(image_factory=SvgPathImage).to_string().decode("utf-8")
+    return {"upi_vpa": vpa, "upi_uri": upi_uri, "qr_svg": svg}
 
 
 def _is_deployed() -> bool:

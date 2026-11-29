@@ -1,1 +1,2 @@
 psycopg[binary]==3.3.9
+qrcode==8.2

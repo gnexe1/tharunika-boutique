@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>The Style Muse — Women's Fashion Boutique | Sarees, Lehengas &amp; Gowns</title>
-  <meta name="description" content="Shop The Style Muse for handcrafted silk sarees, bridal lehengas, embroidered kurtis, evening gowns, and contemporary dresses with secure Razorpay checkout and Pan-India delivery." />
+  <meta name="description" content="Shop The Style Muse for handcrafted silk sarees, bridal lehengas, embroidered kurtis, evening gowns, and contemporary dresses with secure UPI QR checkout and Pan-India delivery." />
   <meta name="keywords" content="women's dress shop, online women's boutique, silk sarees, bridal lehengas, Anarkali kurtis, evening gowns, western dresses, The Style Muse" />
   <meta name="robots" content="index, follow" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="The Style Muse — Women's Fashion Boutique" />
-  <meta property="og:description" content="Curated women's silk sarees, bridal lehengas, kurtis, evening gowns, and western dresses with secure Razorpay online ordering." />
+  <meta property="og:description" content="Curated women's silk sarees, bridal lehengas, kurtis, evening gowns, and western dresses with secure UPI QR ordering." />
   <meta name="twitter:card" content="summary_large_image" />
   <script type="application/ld+json">
     {
@@ -19,7 +19,7 @@
       "description": "Exclusive women's dress boutique offering silk sarees, bridal lehengas, kurtis, evening gowns, and contemporary dresses with online ordering.",
       "priceRange": "₹₹",
       "currenciesAccepted": "INR",
-      "paymentAccepted": "UPI, Credit Card, Debit Card, Net Banking, Cash on Delivery"
+      "paymentAccepted": "Google Pay, UPI, Cash on Delivery"
     }
   </script>
   <link rel="stylesheet" href="/styles.css?v=5" />
@@ -87,7 +87,7 @@
         </div>
         <div class="trust-strip">
           <div><strong>100% Women's Exclusive</strong><span>Curated fits XS–XXL</span></div>
-          <div><strong>Secure Razorpay</strong><span>UPI, Cards &amp; COD</span></div>
+          <div><strong>Google Pay / UPI QR</strong><span>Scan to pay the exact order amount</span></div>
           <div><strong>7-Day Exchange</strong><span>Hassle-free sizing</span></div>
         </div>
       </div>
@@ -237,7 +237,7 @@
         </details>
         <details class="faq-item">
           <summary>Are online payments secure? Do you offer Cash on Delivery?</summary>
-          <p>Yes! All online payments are processed via Razorpay with encrypted UPI, Credit/Debit Card, and Net Banking support. Cash on Delivery (COD) is also available at checkout.</p>
+          <p>Yes! You can scan the Google Pay / UPI QR at checkout and pay the exact order amount. We verify the transaction reference before confirming payment. Cash on Delivery (COD) is also available.</p>
         </details>
         <details class="faq-item">
           <summary>Can I request custom sleeve length or bridal consultations?</summary>
@@ -324,8 +324,8 @@
       <div>
         <h4>Payments &amp; Security</h4>
         <ul>
-          <li><span>Razorpay Verified Checkout</span></li>
-          <li><span>UPI, Credit &amp; Debit Cards, Net Banking</span></li>
+          <li><span>Google Pay / UPI QR payment</span></li>
+          <li><span>Payment verified by the boutique before dispatch</span></li>
           <li><span>Cash on Delivery Available</span></li>
           <li id="paymentModeFooter"><span>Gateway Status: Checking...</span></li>
         </ul>
@@ -537,10 +537,10 @@
           <div class="payment-options">
             <h4>Payment Method</h4>
             <label class="radio-card">
-              <input type="radio" name="payment_method" value="RAZORPAY" checked />
+              <input type="radio" name="payment_method" value="UPI_QR" checked />
               <div>
-                <strong>Razorpay Online Payment (UPI / Cards / Net Banking)</strong>
-                <small id="razorpayModeHint">Encrypted Razorpay checkout with instant order confirmation.</small>
+                <strong>Google Pay / UPI QR</strong>
+                <small id="upiModeHint">Scan the QR, pay the exact amount, then submit your transaction reference.</small>
               </div>
             </label>
             <label class="radio-card">
@@ -564,25 +564,30 @@
     </div>
   </div>
 
-  <!-- Interactive Razorpay Demo Payment Modal -->
-  <div class="modal-backdrop" id="demoPayModal" hidden>
-    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="dpTitle">
-      <button class="close-btn modal-close" data-close-modal="demoPayModal" aria-label="Close">&times;</button>
+  <!-- UPI QR Payment Modal -->
+  <div class="modal-backdrop" id="upiPaymentModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="upiPayTitle">
+      <button class="close-btn modal-close" data-close-modal="upiPaymentModal" aria-label="Close">&times;</button>
       <div class="demo-pay-header">
-        <span class="demo-badge">Razorpay Test Mode</span>
-        <h3 id="dpTitle">The Style Muse Checkout</h3>
-        <p id="demoPayAmount" class="demo-amount">₹0</p>
-        <p id="demoPayOrderRef" class="demo-ref"></p>
+        <span class="demo-badge">Google Pay / UPI</span>
+        <h3 id="upiPayTitle">Scan to Pay</h3>
+        <p id="upiPayAmount" class="demo-amount">₹0</p>
+        <p id="upiPayOrderRef" class="demo-ref"></p>
       </div>
-      <div class="demo-pay-methods">
-        <label class="radio-card compact"><input type="radio" name="demoMethod" value="UPI" checked /><span><strong>UPI</strong> (GPay / PhonePe / Paytm)</span></label>
-        <label class="radio-card compact"><input type="radio" name="demoMethod" value="CARD" /><span><strong>Card</strong> (Visa / Mastercard / RuPay)</span></label>
-        <label class="radio-card compact"><input type="radio" name="demoMethod" value="NETBANKING" /><span><strong>Net Banking</strong> (HDFC / ICICI / SBI)</span></label>
+      <div class="upi-qr-panel">
+        <img id="upiPayQr" alt="UPI payment QR with this order amount prefilled" />
+        <p>Pay to <strong id="upiPayVpa">gokkulnath9102@okaxis</strong></p>
+        <a class="btn btn-outline btn-full" id="upiOpenAppLink" href="upi://pay">Open a UPI app</a>
       </div>
-      <p class="demo-note">
-        Live Razorpay keys are not set in <code>.env</code> yet, so this built-in test gateway runs the exact server-side HMAC-SHA256 verification flow.
-      </p>
-      <button class="btn btn-primary btn-full" id="confirmDemoPayBtn">Simulate Successful Payment</button>
+      <p class="demo-note">After paying, enter the transaction reference shown in Google Pay. We will confirm your order and payment separately after checking the payment.</p>
+      <form id="upiReferenceForm">
+        <label class="full-width">
+          <span>UPI transaction reference / UTR *</span>
+          <input type="text" name="payment_reference" required minlength="6" maxlength="64" pattern="[A-Za-z0-9-]{6,64}" autocomplete="off" placeholder="Enter the transaction ID from your app" />
+        </label>
+        <p id="upiReferenceError" class="error-msg"></p>
+        <button type="submit" class="btn btn-primary btn-full" id="submitUpiReferenceBtn">Submit payment reference</button>
+      </form>
     </div>
   </div>
 

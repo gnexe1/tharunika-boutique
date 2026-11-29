@@ -27,10 +27,10 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; "
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
-            "connect-src 'self' https://api.razorpay.com; "
-            "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; "
+            "connect-src 'self'; "
+            "frame-src 'self'; "
             "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
         )
         if os.environ.get("APP_ENV", "").strip().lower() == "production":

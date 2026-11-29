@@ -14,8 +14,8 @@
       free_shipping_threshold: 2999,
       shipping_fee: 149,
       gst_rate: 5,
-      payment_mode: "demo",
-      razorpay_key_id: "",
+      payment_mode: "upi_qr",
+      upi_vpa: "gokkulnath9102@okaxis",
       whatsapp_phone: "919876543210",
       support_email: "concierge@tharunika.in",
       boutique_address: "Nungambakkam High Road, Chennai, Tamil Nadu",
@@ -26,7 +26,7 @@
     wishlist: loadStorage("tharunika_wishlist", []),
     couponCode: "",
     quote: null,
-    pendingDemoOrder: null,
+    pendingUpiOrder: null,
     authToken: sessionStorage.getItem("tharunika_auth_token") || "",
     currentUser: null,
   };
@@ -82,17 +82,6 @@
       throw new Error(data.error || `Request failed (${res.status})`);
     }
     return data;
-  }
-
-  function loadRazorpaySdk() {
-    return new Promise((resolve, reject) => {
-      if (window.Razorpay) return resolve(window.Razorpay);
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(window.Razorpay);
-      script.onerror = () => reject(new Error("Could not load Razorpay Checkout SDK."));
-      document.head.appendChild(script);
-    });
   }
 
   // ---------- Modals & Drawers ----------
@@ -298,17 +287,11 @@
     try {
       state.config = await api("/api/config");
       applyStoreConfig();
-      const modeText =
-        state.config.payment_mode === "razorpay"
-          ? "Gateway Status: Live Razorpay Active"
-          : "Gateway Status: Razorpay Test Mode Active";
+      const modeText = "Payment: Google Pay / UPI QR • Admin verifies payment";
       document.getElementById("paymentModeFooter").innerHTML = `<span>${escapeHtml(modeText)}</span>`;
-      const hint = document.getElementById("razorpayModeHint");
+      const hint = document.getElementById("upiModeHint");
       if (hint) {
-        hint.textContent =
-          state.config.payment_mode === "razorpay"
-            ? "Live encrypted Razorpay checkout with UPI, Cards & Net Banking."
-            : "Runs Razorpay Test Mode right now (add live keys in .env to go live).";
+        hint.textContent = "Scan with Google Pay or another UPI app, pay the exact amount, then submit the transaction reference.";
       }
     } catch {
       // Keep default config
@@ -731,7 +714,7 @@
       state: String(fd.get("state") || "").trim(),
       pincode: String(fd.get("pincode") || "").trim(),
     };
-    const paymentMethod = String(fd.get("payment_method") || "RAZORPAY");
+    const paymentMethod = String(fd.get("payment_method") || "UPI_QR");
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Processing...";
@@ -752,14 +735,17 @@
         return;
       }
 
-      if (res.razorpay.mode === "razorpay") {
-        await launchLiveRazorpay(res.order, res.razorpay);
-      } else {
-        state.pendingDemoOrder = { order: res.order, razorpay: res.razorpay };
-        document.getElementById("demoPayAmount").textContent = formatINR(res.order.total_amount);
-        document.getElementById("demoPayOrderRef").textContent = `Order ${res.order.order_number} • ${res.razorpay.id}`;
+      if (res.upi) {
+        state.pendingUpiOrder = { order: res.order, upi: res.upi };
+        document.getElementById("upiPayAmount").textContent = formatINR(res.order.total_amount);
+        document.getElementById("upiPayOrderRef").textContent = `Order ${res.order.order_number}`;
+        document.getElementById("upiPayVpa").textContent = res.upi.upi_vpa;
+        document.getElementById("upiPayQr").src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(res.upi.qr_svg)}`;
+        document.getElementById("upiOpenAppLink").href = res.upi.upi_uri;
         closeModal("checkoutModal");
-        openModal("demoPayModal");
+        openModal("upiPaymentModal");
+      } else {
+        throw new Error("UPI payment details could not be created. Please try again.");
       }
     } catch (err) {
       errorEl.textContent = err.message;
@@ -769,65 +755,33 @@
     }
   }
 
-  async function launchLiveRazorpay(order, rp) {
-    const RazorpayCtor = await loadRazorpaySdk();
-    const options = {
-      key: rp.key_id,
-      amount: rp.amount,
-      currency: rp.currency,
-      name: state.config.store_name || "The Style Muse",
-      description: `Order ${order.order_number}`,
-      order_id: rp.id,
-      prefill: {
-        name: order.customer_name,
-        email: order.customer_email,
-        contact: order.customer_phone,
-      },
-      theme: { color: "#7A2E3A" },
-      handler: async (response) => {
-        try {
-          const verified = await api("/api/payments/verify", {
-            method: "POST",
-            body: JSON.stringify({
-              order_number: order.order_number,
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            }),
-          });
-          completeOrderSuccess(verified.order, order.tracking_token);
-        } catch (err) {
-          document.getElementById("checkoutError").textContent = err.message;
-        }
-      },
-    };
-    const rzp = new RazorpayCtor(options);
-    rzp.open();
-  }
-
-  async function confirmDemoPayment() {
-    if (!state.pendingDemoOrder) return;
-    const btn = document.getElementById("confirmDemoPayBtn");
+  async function submitUpiPaymentReference(event) {
+    event.preventDefault();
+    if (!state.pendingUpiOrder) return;
+    const btn = document.getElementById("submitUpiReferenceBtn");
+    const errorEl = document.getElementById("upiReferenceError");
+    errorEl.textContent = "";
     btn.disabled = true;
-    btn.textContent = "Verifying Signature...";
+    btn.textContent = "Submitting reference...";
     try {
-      const { order, razorpay } = state.pendingDemoOrder;
-      const verified = await api("/api/payments/verify", {
+      const { order } = state.pendingUpiOrder;
+      const paymentReference = String(new FormData(event.currentTarget).get("payment_reference") || "").trim();
+      const submitted = await api("/api/payments/upi/reference", {
         method: "POST",
         body: JSON.stringify({
           order_number: order.order_number,
-          razorpay_order_id: razorpay.id,
-          demo_approve: true,
+          tracking_token: order.tracking_token,
+          payment_reference: paymentReference,
         }),
       });
-      state.pendingDemoOrder = null;
-      closeModal("demoPayModal");
-      completeOrderSuccess(verified.order, order.tracking_token);
+      state.pendingUpiOrder = null;
+      closeModal("upiPaymentModal");
+      completeOrderSuccess(submitted.order, order.tracking_token);
     } catch (err) {
-      showToast(err.message);
+      errorEl.textContent = err.message;
     } finally {
       btn.disabled = false;
-      btn.textContent = "Simulate Successful Payment";
+      btn.textContent = "Submit payment reference";
     }
   }
 
@@ -844,6 +798,16 @@
     return map[status] || status;
   }
 
+  function formatPaymentStatus(status) {
+    const map = {
+      AWAITING_PAYMENT: "Awaiting payment",
+      PAYMENT_REPORTED: "Reference submitted • Awaiting verification",
+      PAID: "Payment confirmed",
+      COD_PENDING: "Cash on delivery",
+    };
+    return map[status] || status;
+  }
+
   function completeOrderSuccess(order, trackingToken = order.tracking_token) {
     state.cart = [];
     state.couponCode = "";
@@ -855,15 +819,16 @@
 
     document.getElementById("confirmationBody").innerHTML = `
       <div style="text-align:center;margin-bottom:18px">
-        <span class="status-pill PENDING_APPROVAL" style="font-size:0.82rem;padding:6px 14px">Pending Admin Approval</span>
+        <span class="status-pill ${escapeHtml(order.order_status)}" style="font-size:0.82rem;padding:6px 14px">Order: ${escapeHtml(formatOrderStatus(order.order_status))}</span>
+        <span class="status-pill ${escapeHtml(order.payment_status)}" style="font-size:0.82rem;padding:6px 14px;margin-left:6px">Payment: ${escapeHtml(formatPaymentStatus(order.payment_status))}</span>
         <h3 id="cfTitle" style="margin-top:10px">Order Sent, ${escapeHtml(order.customer_name)}!</h3>
-        <p class="modal-sub" style="margin-bottom:6px">Your order <strong>${escapeHtml(order.order_number)}</strong> has been received by our boutique admin and is awaiting confirmation.</p>
+        <p class="modal-sub" style="margin-bottom:6px">Order confirmation and payment confirmation are handled separately. We will verify your UPI reference before marking payment as confirmed.</p>
         <p class="modal-sub" style="margin-bottom:6px">Save this private tracking code: <strong>${escapeHtml(trackingToken || "")}</strong></p>
-        ${order.razorpay_payment_id ? `<small style="color:var(--ink-muted)">Payment Reference: ${escapeHtml(order.razorpay_payment_id)}</small>` : ""}
+        ${order.payment_reference ? `<small style="color:var(--ink-muted)">UPI transaction reference: ${escapeHtml(order.payment_reference)}</small>` : ""}
       </div>
       <div class="order-card">
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-          <span><strong>Payment:</strong> ${escapeHtml(order.payment_method)} (${escapeHtml(order.payment_status)})</span>
+          <span><strong>Payment:</strong> ${escapeHtml(order.payment_method)} — ${escapeHtml(formatPaymentStatus(order.payment_status))}</span>
           <span><strong>Total:</strong> ${formatINR(order.total_amount)}</span>
         </div>
         <div style="font-size:0.86rem;color:var(--ink-muted);margin-bottom:10px">
@@ -921,7 +886,7 @@
                 <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span>
               </div>
               <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
-                ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
+                ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(formatPaymentStatus(o.payment_status))})
               </div>
               ${
                 o.order_status === "CANCELLED"
@@ -974,8 +939,9 @@
       return;
     }
     const pendingCount = orders.filter((o) => o.order_status === "PENDING_APPROVAL" || o.order_status === "PLACED").length;
-    const banner = pendingCount
-      ? `<div class="pending-banner"><span><strong>${pendingCount} new order${pendingCount === 1 ? "" : "s"}</strong> waiting for your confirmation.</span><button class="btn btn-outline btn-sm" id="refreshAdminOrdersBtn">Refresh Orders</button></div>`
+    const reportedPayments = orders.filter((o) => o.payment_method === "UPI_QR" && o.payment_status === "PAYMENT_REPORTED").length;
+    const banner = pendingCount || reportedPayments
+      ? `<div class="pending-banner"><span><strong>${pendingCount} order${pendingCount === 1 ? "" : "s"}</strong> awaiting order confirmation · <strong>${reportedPayments} payment${reportedPayments === 1 ? "" : "s"}</strong> to verify.</span><button class="btn btn-outline btn-sm" id="refreshAdminOrdersBtn">Refresh Orders</button></div>`
       : `<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-outline btn-sm" id="refreshAdminOrdersBtn">Refresh Orders</button></div>`;
 
     const postConfirmStatuses = ["CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"];
@@ -989,22 +955,27 @@
             ${orders
               .map((o) => {
                 const isPending = o.order_status === "PENDING_APPROVAL" || o.order_status === "PLACED";
-                const actionCell = isPending
+                const orderAction = isPending
                   ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
-                       <button class="btn btn-accept btn-sm" data-admin-order-action="CONFIRMED" data-order-num="${escapeHtml(o.order_number)}">Accept &amp; Confirm</button>
+                       <button class="btn btn-accept btn-sm" data-admin-order-action="CONFIRMED" data-order-num="${escapeHtml(o.order_number)}">Confirm order</button>
                        <button class="btn btn-outline btn-sm" style="border-color:var(--danger);color:var(--danger)" data-admin-order-action="CANCELLED" data-order-num="${escapeHtml(o.order_number)}">Reject</button>
                      </div>`
                   : `<select data-admin-order-status="${escapeHtml(o.order_number)}">
                       ${postConfirmStatuses.map((s) => `<option value="${s}" ${s === o.order_status ? "selected" : ""}>${formatOrderStatus(s)}</option>`).join("")}
                      </select>`;
+                const paymentAction = o.payment_method === "UPI_QR"
+                  ? o.payment_status === "PAYMENT_REPORTED"
+                    ? `<button class="btn btn-accept btn-sm" data-admin-payment-confirm="${escapeHtml(o.order_number)}">Confirm payment</button>`
+                    : `<small>${escapeHtml(formatPaymentStatus(o.payment_status))}</small>`
+                  : `<small>${escapeHtml(formatPaymentStatus(o.payment_status))}</small>`;
                 return `
                 <tr>
-                  <td><strong>${escapeHtml(o.order_number)}</strong><br/><span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span></td>
-                  <td>${escapeHtml(o.customer_name)}<br/><small style="color:var(--ink-muted)">${escapeHtml(o.customer_phone)} • ${escapeHtml(o.city)}</small></td>
+                  <td><strong>${escapeHtml(o.order_number)}</strong><br/><span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(formatOrderStatus(o.order_status))}</span>${o.order_confirmed_at ? `<br/><small>Confirmed by ${escapeHtml(o.order_confirmed_by)} · ${escapeHtml(new Date(o.order_confirmed_at).toLocaleString())}</small>` : ""}</td>
+                  <td><strong>${escapeHtml(o.customer_name)}</strong><br/><small style="color:var(--ink-muted)">${escapeHtml(o.customer_phone)} · ${escapeHtml(o.customer_email)}</small><details><summary>Delivery details</summary><small>${escapeHtml(o.address_line)}, ${escapeHtml(o.city)}, ${escapeHtml(o.state)} ${escapeHtml(o.pincode)}</small></details></td>
                   <td>${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) ×${i.quantity}`).join("<br/>")}</td>
-                  <td><strong>${formatINR(o.total_amount)}</strong></td>
-                  <td><span class="status-pill ${escapeHtml(o.payment_status)}">${escapeHtml(o.payment_method)} / ${escapeHtml(o.payment_status)}</span></td>
-                  <td>${actionCell}</td>
+                  <td><strong>${formatINR(o.total_amount)}</strong><br/><small>Items ${formatINR(o.subtotal)} · Discount ${formatINR(o.discount)} · Shipping ${formatINR(o.shipping_fee)} · Tax ${formatINR(o.tax_amount)}</small></td>
+                  <td><span class="status-pill ${escapeHtml(o.payment_status)}">${escapeHtml(o.payment_method)}</span><br/><small>${escapeHtml(formatPaymentStatus(o.payment_status))}</small>${o.payment_reference ? `<br/><strong>UTR:</strong> ${escapeHtml(o.payment_reference)}<br/><small>Submitted ${escapeHtml(o.payment_reference_submitted_at || "")}</small>` : ""}${o.payment_confirmed_at ? `<br/><small>Verified by ${escapeHtml(o.payment_confirmed_by)} · ${escapeHtml(new Date(o.payment_confirmed_at).toLocaleString())}</small>` : ""}<div style="margin-top:8px">${paymentAction}</div></td>
+                  <td>${orderAction}</td>
                 </tr>`;
               })
               .join("")}
@@ -1266,6 +1237,23 @@
         return;
       }
 
+      if (target.dataset.adminPaymentConfirm) {
+        const orderNum = target.dataset.adminPaymentConfirm;
+        if (!window.confirm(`Confirm payment for ${orderNum} only after checking that the amount and UPI reference match your bank or Google Pay account.`)) return;
+        try {
+          await api(`/api/admin/orders/${encodeURIComponent(orderNum)}/payment/confirm`, {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({}),
+          });
+          showToast(`Payment for ${orderNum} confirmed.`);
+          await Promise.all([loadAdminData(), fetchProducts()]);
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
       if (target.dataset.adminDelProduct) {
         const id = Number(target.dataset.adminDelProduct);
         if (!window.confirm("Remove this dress from the catalog?")) return;
@@ -1316,7 +1304,7 @@
     });
     document.getElementById("proceedCheckoutBtn").addEventListener("click", openCheckout);
     document.getElementById("checkoutForm").addEventListener("submit", handleCheckoutSubmit);
-    document.getElementById("confirmDemoPayBtn").addEventListener("click", confirmDemoPayment);
+    document.getElementById("upiReferenceForm").addEventListener("submit", submitUpiPaymentReference);
 
     document.getElementById("openTrackBtn").addEventListener("click", () => openModal("trackModal"));
     document.getElementById("footerTrackBtn").addEventListener("click", () => openModal("trackModal"));

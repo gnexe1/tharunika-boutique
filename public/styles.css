@@ -945,7 +945,7 @@ label textarea {
   gap: 8px;
 }
 
-/* Demo Pay Modal */
+/* UPI QR Payment Modal */
 .demo-pay-header {
   text-align: center;
   padding-bottom: 14px;
@@ -989,6 +989,34 @@ label textarea {
   padding: 10px 12px;
   border-radius: 10px;
   margin-bottom: 14px;
+}
+
+.upi-qr-panel {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0 auto 14px;
+  text-align: center;
+}
+
+.upi-qr-panel img {
+  display: block;
+  width: min(260px, 78vw);
+  aspect-ratio: 1;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.upi-qr-panel p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+#upiReferenceForm {
+  display: grid;
+  gap: 10px;
 }
 
 /* Tables & Admin */

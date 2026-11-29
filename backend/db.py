@@ -65,7 +65,7 @@ def validate_production_config() -> None:
     )
     if not is_production:
         return
-    required = ("ADMIN_EMAIL", "ADMIN_PASSWORD", "DATABASE_URL", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET")
+    required = ("ADMIN_EMAIL", "ADMIN_PASSWORD", "DATABASE_URL")
     missing = [key for key in required if not os.environ.get(key, "").strip()]
     if missing:
         raise RuntimeError("Missing required production configuration: " + ", ".join(missing))
@@ -376,6 +376,12 @@ def _initialize_db() -> None:
             stock_deducted INTEGER NOT NULL DEFAULT 0,
             razorpay_order_id TEXT NOT NULL DEFAULT '',
             razorpay_payment_id TEXT NOT NULL DEFAULT '',
+            payment_reference TEXT NOT NULL DEFAULT '',
+            payment_reference_submitted_at TEXT NOT NULL DEFAULT '',
+            order_confirmed_at TEXT NOT NULL DEFAULT '',
+            order_confirmed_by TEXT NOT NULL DEFAULT '',
+            payment_confirmed_at TEXT NOT NULL DEFAULT '',
+            payment_confirmed_by TEXT NOT NULL DEFAULT '',
             tracking_token_hash TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         )
@@ -450,6 +456,18 @@ def _initialize_db() -> None:
             order_columns.add("stock_deducted")
         if "tracking_token_hash" not in order_columns:
             conn.execute("ALTER TABLE orders ADD COLUMN tracking_token_hash TEXT NOT NULL DEFAULT ''")
+        if "payment_reference" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN payment_reference TEXT NOT NULL DEFAULT ''")
+        if "payment_reference_submitted_at" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN payment_reference_submitted_at TEXT NOT NULL DEFAULT ''")
+        if "order_confirmed_at" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN order_confirmed_at TEXT NOT NULL DEFAULT ''")
+        if "order_confirmed_by" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN order_confirmed_by TEXT NOT NULL DEFAULT ''")
+        if "payment_confirmed_at" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN payment_confirmed_at TEXT NOT NULL DEFAULT ''")
+        if "payment_confirmed_by" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN payment_confirmed_by TEXT NOT NULL DEFAULT ''")
 
         session_columns = {column[0] for column in conn.execute("SELECT * FROM sessions LIMIT 0").description}
         if "token_hash" not in session_columns or "expires_at" not in session_columns:
@@ -479,7 +497,7 @@ def _initialize_db() -> None:
         )
         conn.execute(
             "UPDATE settings SET value = REPLACE(value, 'THARUNIKA10', 'FIRSTORDER') "
-            "WHERE key = 'announcement' AND INSTR(value, 'THARUNIKA10') > 0"
+            "WHERE key = 'announcement' AND value LIKE '%THARUNIKA10%'"
         )
 
         admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
@@ -771,8 +789,9 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 address_line, city, state, pincode, items_json,
                 subtotal, discount, coupon_code, shipping_fee, tax_amount, total_amount,
                 payment_method, payment_status, order_status, stock_deducted,
-                razorpay_order_id, razorpay_payment_id, tracking_token_hash, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                razorpay_order_id, razorpay_payment_id, payment_reference,
+                payment_reference_submitted_at, tracking_token_hash, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING *
             """,
             (
@@ -794,14 +813,16 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 order_data["payment_method"],
                 order_data["payment_status"],
                 order_data["order_status"],
-                1 if order_data["payment_method"] == "COD" else 0,
+                1 if order_data["payment_method"] in {"COD", "UPI_QR"} else 0,
                 order_data.get("razorpay_order_id", ""),
                 order_data.get("razorpay_payment_id", ""),
+                order_data.get("payment_reference", ""),
+                order_data.get("payment_reference_submitted_at", ""),
                 hashlib.sha256(order_data["tracking_token"].encode("utf-8")).hexdigest(),
                 now,
             ),
         )
-        if order_data["payment_method"] == "COD":
+        if order_data["payment_method"] in {"COD", "UPI_QR"}:
             _decrement_stock_in_transaction(conn, order_data["items"])
     assert row is not None
     return _serialize_order(row)
@@ -851,6 +872,66 @@ def mark_order_paid(
     return find_order_by_number(order_number)
 
 
+def submit_upi_payment_reference(
+    order_number: str,
+    tracking_token: str,
+    payment_reference: str,
+) -> dict[str, Any] | None:
+    token_hash = hashlib.sha256(tracking_token.encode("utf-8")).hexdigest()
+    submitted_at = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        row = conn.fetchone(
+            "SELECT * FROM orders WHERE UPPER(order_number) = UPPER(?) AND tracking_token_hash = ?",
+            (order_number.strip(), token_hash),
+        )
+        if not row:
+            return None
+        order = _serialize_order(row)
+        stock_already_deducted = bool(row["stock_deducted"])
+        if order["payment_method"] != "UPI_QR":
+            raise ValueError("This order does not use UPI QR payment.")
+        if order["order_status"] == "CANCELLED":
+            raise ValueError("This order is cancelled and cannot accept a payment reference.")
+        if order["payment_status"] == "PAID":
+            return order
+        conn.execute(
+            "UPDATE orders SET payment_status = 'PAYMENT_REPORTED', payment_reference = ?, "
+            "payment_reference_submitted_at = ? WHERE id = ?",
+            (payment_reference, submitted_at, row["id"]),
+        )
+    return find_order_by_number(order_number)
+
+
+def confirm_upi_payment(order_number: str, confirmed_by: str) -> dict[str, Any] | None:
+    confirmed_at = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        row = conn.fetchone(
+            "SELECT * FROM orders WHERE UPPER(order_number) = UPPER(?)",
+            (order_number.strip(),),
+        )
+        if not row:
+            return None
+        order = _serialize_order(row)
+        if order["payment_method"] != "UPI_QR":
+            raise ValueError("This order does not use UPI QR payment.")
+        if order["order_status"] == "CANCELLED":
+            raise ValueError("A cancelled order cannot be marked paid.")
+        if order["payment_status"] == "PAID":
+            return order
+        if order["payment_status"] != "PAYMENT_REPORTED" or not order["payment_reference"]:
+            raise ValueError("The customer must submit a UPI transaction reference first.")
+
+        updated = conn.execute(
+            "UPDATE orders SET payment_status = 'PAID', stock_deducted = 1, "
+            "payment_confirmed_at = ?, payment_confirmed_by = ? "
+            "WHERE id = ? AND payment_status = 'PAYMENT_REPORTED'",
+            (confirmed_at, confirmed_by.strip().lower(), row["id"]),
+        )
+        if updated.rowcount and not stock_already_deducted:
+            _decrement_stock_in_transaction(conn, order["items"])
+    return find_order_by_number(order_number)
+
+
 def find_order_by_number(order_number: str) -> dict[str, Any] | None:
     with get_db() as conn:
         row = conn.fetchone(
@@ -884,7 +965,7 @@ def list_all_orders() -> list[dict[str, Any]]:
     return [_serialize_order(r) for r in rows]
 
 
-def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | None:
+def update_order_status(order_number: str, new_status: str, confirmed_by: str = "") -> dict[str, Any] | None:
     allowed = {"PENDING_APPROVAL", "PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"}
     status_upper = new_status.strip().upper()
     if status_upper not in allowed:
@@ -898,10 +979,23 @@ def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | 
         if not existing_row:
             return None
         existing = _serialize_order(existing_row)
+        if (
+            status_upper in {"PACKED", "SHIPPED", "DELIVERED"}
+            and existing["payment_method"] == "UPI_QR"
+            and existing["payment_status"] != "PAID"
+        ):
+            raise ValueError("Confirm the UPI payment before packing or shipping this order.")
         stock_was_deducted = bool(existing_row["stock_deducted"])
+        confirmation_fields = ""
+        confirmation_values: tuple[Any, ...] = ()
+        if status_upper == "CONFIRMED" and existing["order_status"] != "CONFIRMED":
+            confirmation_fields = ", order_confirmed_at = ?, order_confirmed_by = ?"
+            confirmation_values = (datetime.now(timezone.utc).isoformat(), confirmed_by.strip().lower())
         updated = conn.execute(
-            "UPDATE orders SET order_status = ?, stock_deducted = CASE WHEN ? = 'CANCELLED' THEN 0 ELSE stock_deducted END WHERE UPPER(order_number) = UPPER(?) AND order_status <> ?",
-            (status_upper, status_upper, order_number.strip(), status_upper),
+            "UPDATE orders SET order_status = ?, stock_deducted = CASE WHEN ? = 'CANCELLED' THEN 0 ELSE stock_deducted END"
+            + confirmation_fields
+            + " WHERE UPPER(order_number) = UPPER(?) AND order_status <> ?",
+            (status_upper, status_upper, *confirmation_values, order_number.strip(), status_upper),
         )
         if updated.rowcount and status_upper == "CANCELLED" and existing["order_status"] != "CANCELLED" and stock_was_deducted:
             for item in existing["items"]:

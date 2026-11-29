@@ -16,6 +16,7 @@ from backend.payments import (
     calculate_cart_totals,
     compute_signature,
     create_razorpay_order,
+    create_upi_payment_details,
     get_razorpay_config,
     verify_payment_signature,
 )
@@ -58,6 +59,7 @@ _RATE_POLICIES = {
     "/api/orders/track": (20, 60),
     "/api/payments/create-order": (10, 60),
     "/api/payments/verify": (20, 60),
+    "/api/payments/upi/reference": (10, 60),
     "/api/cart/quote": (30, 60),
 }
 
@@ -143,15 +145,13 @@ def handle_api_request(
         db.init_db()
         # Health & Store Config
         if method == "GET" and path == "/api/health":
-            cfg = get_razorpay_config()
             return 200, {
                 "status": "ok",
                 "store": "The Style Muse",
-                "payment_mode": cfg["mode"],
+                "payment_mode": "upi_qr",
             }
 
         if method == "GET" and path == "/api/config":
-            cfg = get_razorpay_config()
             settings = db.get_settings()
             return 200, {
                 "store_name": settings["store_name"],
@@ -166,8 +166,8 @@ def handle_api_request(
                 "free_shipping_threshold": 2999,
                 "shipping_fee": 149,
                 "gst_rate": 5,
-                "payment_mode": cfg["mode"],
-                "razorpay_key_id": cfg["key_id"],
+                "payment_mode": "upi_qr",
+                "upi_vpa": os.environ.get("UPI_VPA", "gokkulnath9102@okaxis").strip(),
                 "coupons": list(db.COUPONS.values()),
             }
 
@@ -231,8 +231,8 @@ def handle_api_request(
                 body.get("items") or [],
                 str(body.get("coupon_code", "")),
             )
-            payment_method = str(body.get("payment_method", "RAZORPAY")).upper()
-            if payment_method not in {"RAZORPAY", "COD"}:
+            payment_method = str(body.get("payment_method", "UPI_QR")).upper()
+            if payment_method not in {"UPI_QR", "RAZORPAY", "COD"}:
                 raise ValueError("Unsupported payment method.")
 
             order_number = _generate_order_number()
@@ -265,6 +265,38 @@ def handle_api_request(
                 order["tracking_token"] = tracking_token
                 return 201, {"order": order, "payment_required": False}
 
+            if payment_method == "UPI_QR":
+                upi_details = create_upi_payment_details(quote["total_amount"], order_number)
+                order = db.create_order_record(
+                    {
+                        "order_number": order_number,
+                        "tracking_token": tracking_token,
+                        "customer_name": customer["name"],
+                        "customer_email": customer["email"],
+                        "customer_phone": customer["phone"],
+                        "address_line": customer["address_line"],
+                        "city": customer["city"],
+                        "state": customer["state"],
+                        "pincode": customer["pincode"],
+                        "items": quote["items"],
+                        "subtotal": quote["subtotal"],
+                        "discount": quote["discount"],
+                        "coupon_code": quote["coupon_code"],
+                        "shipping_fee": quote["shipping_fee"],
+                        "tax_amount": quote["tax_amount"],
+                        "total_amount": quote["total_amount"],
+                        "payment_method": "UPI_QR",
+                        "payment_status": "AWAITING_PAYMENT",
+                        "order_status": "PENDING_APPROVAL",
+                    }
+                )
+                order["tracking_token"] = tracking_token
+                return 201, {
+                    "order": order,
+                    "payment_required": True,
+                    "upi": upi_details,
+                }
+
             rp_order = create_razorpay_order(quote["total_amount"], order_number)
             order = db.create_order_record(
                 {
@@ -296,6 +328,22 @@ def handle_api_request(
                 "payment_required": True,
                 "razorpay": rp_order,
             }
+
+        if method == "POST" and path == "/api/payments/upi/reference":
+            order_number = str(body.get("order_number", "")).strip()
+            tracking_token = str(body.get("tracking_token", "")).strip()
+            payment_reference = re.sub(r"\s+", "", str(body.get("payment_reference", "")))
+            if not order_number or len(order_number) > 64:
+                return 400, {"error": "Invalid order number."}
+            if len(tracking_token) < 32 or len(tracking_token) > 128:
+                return 400, {"error": "Invalid tracking credentials."}
+            if not re.fullmatch(r"[A-Za-z0-9-]{6,64}", payment_reference):
+                return 400, {"error": "Enter the UPI transaction reference shown in your payment app."}
+            order = db.submit_upi_payment_reference(order_number, tracking_token, payment_reference)
+            if not order:
+                return 404, {"error": "Order not found."}
+            order["tracking_token"] = tracking_token
+            return 200, {"submitted": True, "order": order}
 
         # Payment Verification (works for both live Razorpay and built-in Demo Simulator)
         if method == "POST" and path == "/api/payments/verify":
@@ -427,11 +475,22 @@ def handle_api_request(
 
         order_status_match = re.fullmatch(r"/api/admin/orders/([A-Za-z0-9\-]+)/status", path)
         if method == "PATCH" and order_status_match:
-            if not _is_admin(norm_headers):
+            admin_user = _get_current_user(norm_headers)
+            if not admin_user or admin_user.get("role") != "admin":
                 return 401, {"error": "Admin sign-in required."}
             order_number = order_status_match.group(1)
             new_status = str(body.get("order_status", "")).strip()
-            updated = db.update_order_status(order_number, new_status)
+            updated = db.update_order_status(order_number, new_status, admin_user["email"])
+            if not updated:
+                return 404, {"error": "Order not found."}
+            return 200, {"order": updated}
+
+        order_payment_match = re.fullmatch(r"/api/admin/orders/([A-Za-z0-9\-]+)/payment/confirm", path)
+        if method == "POST" and order_payment_match:
+            admin_user = _get_current_user(norm_headers)
+            if not admin_user or admin_user.get("role") != "admin":
+                return 401, {"error": "Admin sign-in required."}
+            updated = db.confirm_upi_payment(order_payment_match.group(1), admin_user["email"])
             if not updated:
                 return 404, {"error": "Order not found."}
             return 200, {"order": updated}
