@@ -1410,6 +1410,30 @@ label textarea {
   letter-spacing: 0.08em;
 }
 
+/* Full-page Admin View */
+.admin-page {
+  padding: 42px 0 72px;
+  min-height: 78vh;
+}
+
+.admin-page-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-tab-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px;
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .product-grid { grid-template-columns: repeat(3, 1fr); }

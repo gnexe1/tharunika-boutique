@@ -21,7 +21,8 @@
     couponCode: "",
     quote: null,
     pendingDemoOrder: null,
-    adminPasscode: sessionStorage.getItem("tharunika_admin_passcode") || "",
+    authToken: localStorage.getItem("tharunika_auth_token") || "",
+    currentUser: null,
   };
 
   function loadStorage(key, fallback) {
@@ -39,6 +40,10 @@
     } catch {
       // Ignore storage quota errors
     }
+  }
+
+  function authHeaders() {
+    return state.authToken ? { Authorization: `Bearer ${state.authToken}` } : {};
   }
 
   function formatINR(amount) {
@@ -103,6 +108,177 @@
   function closeDrawer(name) {
     document.getElementById(`${name}Backdrop`).hidden = true;
     document.getElementById(`${name}Drawer`).hidden = true;
+  }
+
+  // ---------- Unified Role-Based View Routing ----------
+  function updateAuthButton() {
+    const label = document.getElementById("authBtnLabel");
+    if (!label) return;
+    if (!state.currentUser) {
+      label.textContent = "Sign In";
+    } else if (state.currentUser.role === "admin") {
+      label.textContent = "Admin";
+    } else {
+      const firstName = String(state.currentUser.name || "Account").split(" ")[0];
+      label.textContent = firstName;
+    }
+  }
+
+  function prefillCheckoutFromUser() {
+    if (!state.currentUser || state.currentUser.role !== "user") return;
+    const form = document.getElementById("checkoutForm");
+    if (!form) return;
+    if (form.elements.name && !form.elements.name.value) form.elements.name.value = state.currentUser.name || "";
+    if (form.elements.email && !form.elements.email.value) form.elements.email.value = state.currentUser.email || "";
+    if (form.elements.phone && !form.elements.phone.value) form.elements.phone.value = state.currentUser.phone || "";
+  }
+
+  function showStorefrontPage() {
+    document.getElementById("storefrontView").hidden = false;
+    document.getElementById("adminPageView").hidden = true;
+    updateAuthButton();
+    prefillCheckoutFromUser();
+  }
+
+  async function showAdminPage() {
+    document.getElementById("storefrontView").hidden = true;
+    document.getElementById("adminPageView").hidden = false;
+    const emailEl = document.getElementById("adminSignedInEmail");
+    if (emailEl && state.currentUser) emailEl.textContent = state.currentUser.email;
+    updateAuthButton();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    await loadAdminData();
+  }
+
+  async function restoreSession() {
+    if (!state.authToken) {
+      showStorefrontPage();
+      return;
+    }
+    try {
+      const res = await api("/api/auth/me", { headers: authHeaders() });
+      state.currentUser = res.user;
+      if (res.user.role === "admin") {
+        await showAdminPage();
+      } else {
+        showStorefrontPage();
+      }
+    } catch {
+      state.authToken = "";
+      state.currentUser = null;
+      localStorage.removeItem("tharunika_auth_token");
+      showStorefrontPage();
+    }
+  }
+
+  async function handleUnifiedLogin(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const errEl = document.getElementById("loginError");
+    errEl.textContent = "";
+    const fd = new FormData(form);
+    try {
+      const res = await api("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: fd.get("email"),
+          password: fd.get("password"),
+        }),
+      });
+      state.authToken = res.token;
+      state.currentUser = res.user;
+      localStorage.setItem("tharunika_auth_token", res.token);
+      form.reset();
+      closeModal("authModal");
+
+      if (res.user.role === "admin") {
+        showToast("Signed in as Admin.");
+        await showAdminPage();
+      } else {
+        showStorefrontPage();
+        showToast(`Welcome back, ${res.user.name}!`);
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  async function handleRegister(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const errEl = document.getElementById("registerError");
+    errEl.textContent = "";
+    const fd = new FormData(form);
+    try {
+      const res = await api("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          name: fd.get("name"),
+          email: fd.get("email"),
+          phone: fd.get("phone"),
+          password: fd.get("password"),
+        }),
+      });
+      state.authToken = res.token;
+      state.currentUser = res.user;
+      localStorage.setItem("tharunika_auth_token", res.token);
+      form.reset();
+      closeModal("authModal");
+      showStorefrontPage();
+      showToast(`Welcome to ${state.config.store_name}, ${res.user.name}!`);
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      if (state.authToken) {
+        await api("/api/auth/logout", { method: "POST", headers: authHeaders() });
+      }
+    } catch {
+      // ignore network error on logout
+    }
+    state.authToken = "";
+    state.currentUser = null;
+    localStorage.removeItem("tharunika_auth_token");
+    closeModal("accountModal");
+    showStorefrontPage();
+    showToast("Signed out.");
+  }
+
+  async function openCustomerAccount() {
+    if (!state.currentUser) return openModal("authModal");
+    document.getElementById("accountUserInfo").textContent = `${state.currentUser.name} • ${state.currentUser.email}`;
+    const listEl = document.getElementById("myOrdersList");
+    listEl.innerHTML = `<p style="color:var(--ink-muted)">Loading your orders...</p>`;
+    openModal("accountModal");
+    try {
+      const res = await api("/api/orders/my", { headers: authHeaders() });
+      if (!res.orders.length) {
+        listEl.innerHTML = `<div class="empty-state">You haven't placed any orders yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = res.orders
+        .map(
+          (o) => `
+          <div class="order-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <strong>${escapeHtml(o.order_number)}</strong>
+              <span class="status-pill ${escapeHtml(o.order_status)}">${escapeHtml(o.order_status)}</span>
+            </div>
+            <div style="font-size:0.84rem;color:var(--ink-muted);margin-top:4px">
+              ${formatINR(o.total_amount)} &bull; ${escapeHtml(o.payment_method)} (${escapeHtml(o.payment_status)})
+            </div>
+            <div style="font-size:0.82rem;color:var(--ink-muted);margin-top:6px">
+              ${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.size)}) × ${i.quantity}`).join(", ")}
+            </div>
+          </div>`
+        )
+        .join("");
+    } catch (err) {
+      listEl.innerHTML = `<p class="error-msg">${escapeHtml(err.message)}</p>`;
+    }
   }
 
   // ---------- Store Config & Live Branding ----------
@@ -281,7 +457,7 @@
         <div id="pmReviewsList"></div>
         <form id="pmReviewForm" style="margin-top:14px;display:grid;gap:8px">
           <div class="form-grid">
-            <label><span>Your Name *</span><input type="text" name="customer_name" required placeholder="e.g. Lakshmi S." /></label>
+            <label><span>Your Name *</span><input type="text" name="customer_name" required placeholder="e.g. Lakshmi S." value="${escapeHtml(state.currentUser?.name || "")}" /></label>
             <label><span>Rating</span><select name="rating"><option value="5">★★★★★ (5)</option><option value="4">★★★★☆ (4)</option><option value="3">★★★☆☆ (3)</option><option value="2">★★☆☆☆ (2)</option><option value="1">★☆☆☆☆ (1)</option></select></label>
           </div>
           <label><span>Your Review *</span><input type="text" name="comment" required placeholder="Share how the fit and fabric felt..." /></label>
@@ -542,6 +718,7 @@
     if (!state.quote) return;
 
     closeDrawer("cart");
+    prefillCheckoutFromUser();
     document.getElementById("checkoutError").textContent = "";
     document.getElementById("checkoutSummaryItems").innerHTML = state.quote.items
       .map(
@@ -755,47 +932,10 @@
     }
   }
 
-  // ---------- Admin Studio ----------
-  function openAdminModal() {
-    openModal("adminModal");
-    if (state.adminPasscode) {
-      showAdminWorkspace();
-    } else {
-      document.getElementById("adminLoginForm").hidden = false;
-      document.getElementById("adminWorkspace").hidden = true;
-      document.getElementById("adminLogoutBtn").hidden = true;
-    }
-  }
-
-  async function handleAdminLogin(event) {
-    event.preventDefault();
-    const input = document.getElementById("adminPasscodeInput");
-    const errEl = document.getElementById("adminLoginError");
-    errEl.textContent = "";
-    try {
-      await api("/api/admin/login", {
-        method: "POST",
-        body: JSON.stringify({ passcode: input.value }),
-      });
-      state.adminPasscode = input.value;
-      sessionStorage.setItem("tharunika_admin_passcode", input.value);
-      input.value = "";
-      showAdminWorkspace();
-    } catch (err) {
-      errEl.textContent = err.message;
-    }
-  }
-
-  async function showAdminWorkspace() {
-    document.getElementById("adminLoginForm").hidden = true;
-    document.getElementById("adminWorkspace").hidden = false;
-    document.getElementById("adminLogoutBtn").hidden = false;
-    await loadAdminData();
-  }
-
+  // ---------- Full-Page Admin Studio ----------
   async function loadAdminData() {
     try {
-      const hdr = { "X-Admin-Passcode": state.adminPasscode };
+      const hdr = authHeaders();
       const [ordersData, productsData, inquiriesData] = await Promise.all([
         api("/api/admin/orders", { headers: hdr }),
         api("/api/products"),
@@ -814,17 +954,14 @@
       populateSettingsForm();
     } catch (err) {
       showToast(err.message);
-      state.adminPasscode = "";
-      sessionStorage.removeItem("tharunika_admin_passcode");
-      document.getElementById("adminLoginForm").hidden = false;
-      document.getElementById("adminWorkspace").hidden = true;
+      handleSignOut();
     }
   }
 
   function renderAdminOrders(orders) {
     const panel = document.getElementById("adminTabOrders");
     if (!orders.length) {
-      panel.innerHTML = `<div class="empty-state">No orders placed yet. Place a test order from the storefront to see it appear here.</div>`;
+      panel.innerHTML = `<div class="empty-state">No orders placed yet. Orders placed on the storefront will appear here automatically.</div>`;
       return;
     }
     const statuses = ["PLACED", "CONFIRMED", "PACKED", "SHIPPED", "DELIVERED", "CANCELLED"];
@@ -939,7 +1076,7 @@
     try {
       await api("/api/products", {
         method: "POST",
-        headers: { "X-Admin-Passcode": state.adminPasscode },
+        headers: authHeaders(),
         body: JSON.stringify(payload),
       });
       form.reset();
@@ -968,6 +1105,7 @@
 
     document.querySelectorAll("[data-nav-category]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (document.getElementById("storefrontView").hidden) showStorefrontPage();
         setCategory(btn.dataset.navCategory);
         document.getElementById("catalog").scrollIntoView({ behavior: "smooth" });
       });
@@ -1016,6 +1154,14 @@
 
       if (target.dataset.closeModal) return closeModal(target.dataset.closeModal);
       if (target.dataset.closeDrawer) return closeDrawer(target.dataset.closeDrawer);
+
+      if (target.dataset.authTab) {
+        const tab = target.dataset.authTab;
+        document.querySelectorAll("[data-auth-tab]").forEach((b) => b.classList.toggle("active", b.dataset.authTab === tab));
+        document.getElementById("unifiedLoginForm").hidden = tab !== "login";
+        document.getElementById("registerForm").hidden = tab !== "register";
+        return;
+      }
 
       if (target.dataset.toggleWishlist) {
         e.stopPropagation();
@@ -1066,7 +1212,7 @@
         try {
           await api(`/api/products/${id}`, {
             method: "PUT",
-            headers: { "X-Admin-Passcode": state.adminPasscode },
+            headers: authHeaders(),
             body: JSON.stringify({ stock: Number(input.value) }),
           });
           showToast("Stock updated.");
@@ -1083,7 +1229,7 @@
         try {
           await api(`/api/products/${id}`, {
             method: "DELETE",
-            headers: { "X-Admin-Passcode": state.adminPasscode },
+            headers: authHeaders(),
           });
           showToast("Dress removed.");
           await Promise.all([loadAdminData(), fetchProducts()]);
@@ -1100,7 +1246,7 @@
       try {
         await api(`/api/admin/orders/${encodeURIComponent(orderNum)}/status`, {
           method: "PATCH",
-          headers: { "X-Admin-Passcode": state.adminPasscode },
+          headers: authHeaders(),
           body: JSON.stringify({ order_status: sel.value }),
         });
         showToast(`Order ${orderNum} marked ${sel.value}.`);
@@ -1136,16 +1282,29 @@
     document.getElementById("heroSizeGuideBtn").addEventListener("click", () => openModal("sizeGuideModal"));
     document.getElementById("footerSizeBtn").addEventListener("click", () => openModal("sizeGuideModal"));
 
-    document.getElementById("openAdminBtn").addEventListener("click", openAdminModal);
-    document.getElementById("adminLoginForm").addEventListener("submit", handleAdminLogin);
-    document.getElementById("addProductForm").addEventListener("submit", handleAddProduct);
-    document.getElementById("adminLogoutBtn").addEventListener("click", () => {
-      state.adminPasscode = "";
-      sessionStorage.removeItem("tharunika_admin_passcode");
-      document.getElementById("adminLoginForm").hidden = false;
-      document.getElementById("adminWorkspace").hidden = true;
-      document.getElementById("adminLogoutBtn").hidden = true;
+    // Unified Sign In / Account / Admin Button
+    document.getElementById("openAuthBtn").addEventListener("click", () => {
+      if (!state.currentUser) {
+        document.getElementById("loginError").textContent = "";
+        document.getElementById("registerError").textContent = "";
+        openModal("authModal");
+      } else if (state.currentUser.role === "admin") {
+        showAdminPage();
+      } else {
+        openCustomerAccount();
+      }
     });
+
+    document.getElementById("unifiedLoginForm").addEventListener("submit", handleUnifiedLogin);
+    document.getElementById("registerForm").addEventListener("submit", handleRegister);
+    document.getElementById("adminSignOutBtn").addEventListener("click", handleSignOut);
+    document.getElementById("customerSignOutBtn").addEventListener("click", handleSignOut);
+    document.getElementById("adminPreviewStoreBtn").addEventListener("click", () => {
+      showStorefrontPage();
+      showToast("Previewing storefront — click Admin in header to return.");
+    });
+
+    document.getElementById("addProductForm").addEventListener("submit", handleAddProduct);
 
     document.getElementById("contactForm")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -1201,7 +1360,7 @@
       try {
         await api("/api/admin/settings", {
           method: "PUT",
-          headers: { "X-Admin-Passcode": state.adminPasscode },
+          headers: authHeaders(),
           body: JSON.stringify(payload),
         });
         await loadConfig();
@@ -1225,7 +1384,7 @@
         try {
           const res = await api("/api/admin/upload", {
             method: "POST",
-            headers: { "X-Admin-Passcode": state.adminPasscode },
+            headers: authHeaders(),
             body: JSON.stringify({ filename: file.name, data_url: reader.result }),
           });
           document.getElementById("addProductImageUrl").value = res.image_url;
@@ -1244,6 +1403,7 @@
     bindEvents();
     updateHeaderBadges();
     await Promise.all([loadConfig(), fetchProducts()]);
+    await restoreSession();
     refreshCartQuote();
   }
 

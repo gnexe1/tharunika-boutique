@@ -24,10 +24,25 @@ PINCODE_RE = re.compile(r"^\d{6}$")
 
 
 def get_admin_passcode() -> str:
-    return os.environ.get("ADMIN_PASSCODE", "tharunika2026").strip() or "tharunika2026"
+    return os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSCODE", "tharunika2026")).strip() or "tharunika2026"
+
+
+def _extract_bearer_token(headers: dict[str, str]) -> str:
+    auth = headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def _get_current_user(headers: dict[str, str]) -> dict[str, Any] | None:
+    token = _extract_bearer_token(headers)
+    return db.get_user_by_token(token) if token else None
 
 
 def _is_admin(headers: dict[str, str]) -> bool:
+    user = _get_current_user(headers)
+    if user and user.get("role") == "admin":
+        return True
     provided = headers.get("x-admin-passcode", "").strip()
     return bool(provided) and secrets.compare_digest(provided, get_admin_passcode())
 
@@ -279,7 +294,53 @@ def handle_api_request(
             orders = db.track_orders(query)
             return 200, {"orders": orders, "count": len(orders)}
 
-        # Admin: Verify Passcode & Dashboard Overview
+        # Unified Auth (Both Customer & Admin log in via the exact same endpoint)
+        if method == "POST" and path == "/api/auth/register":
+            name = str(body.get("name", "")).strip()
+            email = str(body.get("email", "")).strip().lower()
+            phone = str(body.get("phone", "")).strip()
+            password = str(body.get("password", ""))
+            if len(name) < 2:
+                raise ValueError("Please enter your full name.")
+            if not EMAIL_RE.match(email):
+                raise ValueError("Please enter a valid email address.")
+            if len(password) < 6:
+                raise ValueError("Password must be at least 6 characters.")
+            user = db.register_user(name, email, password, phone)
+            token = db.create_session(user)
+            return 201, {"token": token, "user": user}
+
+        if method == "POST" and path == "/api/auth/login":
+            email = str(body.get("email", "")).strip().lower()
+            password = str(body.get("password", ""))
+            if not email or not password:
+                return 400, {"error": "Please enter both email and password."}
+            user = db.authenticate_user(email, password)
+            if not user:
+                return 401, {"error": "Invalid email or password."}
+            token = db.create_session(user)
+            return 200, {"token": token, "user": user}
+
+        if method == "GET" and path == "/api/auth/me":
+            user = _get_current_user(norm_headers)
+            if not user:
+                return 401, {"error": "Not signed in."}
+            return 200, {"user": user}
+
+        if method == "POST" and path == "/api/auth/logout":
+            token = _extract_bearer_token(norm_headers)
+            if token:
+                db.delete_session(token)
+            return 200, {"logged_out": True}
+
+        if method == "GET" and path == "/api/orders/my":
+            user = _get_current_user(norm_headers)
+            if not user:
+                return 401, {"error": "Please sign in to view your orders."}
+            orders = db.list_orders_for_user(user["email"], user.get("phone", ""))
+            return 200, {"orders": orders, "count": len(orders)}
+
+        # Legacy Admin Passcode Check (kept for compatibility)
         if method == "POST" and path == "/api/admin/login":
             passcode = str(body.get("passcode", "")).strip()
             if not secrets.compare_digest(passcode, get_admin_passcode()):

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -309,11 +311,39 @@ def init_db() -> None:
                 email TEXT UNIQUE NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
 
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
+
+        admin_email = os.environ.get("ADMIN_EMAIL", "admin@tharunika.in").strip().lower() or "admin@tharunika.in"
+        admin_password = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSCODE", "tharunika2026")).strip() or "tharunika2026"
+        if not conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (admin_email,)).fetchone():
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
+                ("Tharunika Admin", admin_email, "9876543210", hash_password(admin_password), now),
+            )
+            conn.commit()
 
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         if count == 0:
@@ -767,3 +797,100 @@ def save_uploaded_image(filename: str, data_url: str) -> str:
     out_name = f"{safe_stem}-{secrets.token_hex(4)}.{ext}"
     (uploads_dir / out_name).write_bytes(raw_bytes)
     return f"/uploads/{out_name}"
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+    return f"{salt}${digest}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    if "$" not in stored_hash:
+        return False
+    salt, expected = stored_hash.split("$", 1)
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+    return hmac.compare_digest(actual, expected)
+
+
+def _public_user(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "phone": row["phone"],
+        "role": row["role"],
+    }
+
+
+def register_user(name: str, email: str, password: str, phone: str = "") -> dict[str, Any]:
+    norm_email = email.strip().lower()
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,)).fetchone():
+            raise ValueError("An account with this email already exists. Please sign in instead.")
+        cur = conn.execute(
+            "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'user', ?)",
+            (name.strip(), norm_email, phone.strip(), hash_password(password), now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _public_user(row)
+
+
+def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
+    norm_email = email.strip().lower()
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,)).fetchone()
+    if not row or not verify_password(password, row["password_hash"]):
+        return None
+    return _public_user(row)
+
+
+def create_session(user: dict[str, Any]) -> str:
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, role, created_at) VALUES (?, ?, ?, ?)",
+            (token, int(user["id"]), str(user["role"]), now),
+        )
+        conn.commit()
+    return token
+
+
+def get_user_by_token(token: str) -> dict[str, Any] | None:
+    cleaned = token.strip()
+    if not cleaned:
+        return None
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT u.* FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = ?
+            """,
+            (cleaned,),
+        ).fetchone()
+    return _public_user(row) if row else None
+
+
+def delete_session(token: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token.strip(),))
+        conn.commit()
+
+
+def list_orders_for_user(email: str, phone: str = "") -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        if phone.strip():
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) OR customer_phone = ? ORDER BY id DESC LIMIT 30",
+                (email.strip(), phone.strip()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) ORDER BY id DESC LIMIT 30",
+                (email.strip(),),
+            ).fetchall()
+    return [_serialize_order(r) for r in rows]

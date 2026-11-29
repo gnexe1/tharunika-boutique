@@ -61,13 +61,16 @@
           <span class="icon-label">Bag</span>
           <span class="badge-pill" id="cartCount">0</span>
         </button>
-        <button class="icon-btn" id="openAdminBtn" title="Admin Panel" aria-label="Admin Panel">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-          <span class="icon-label">Admin</span>
+        <button class="icon-btn" id="openAuthBtn" title="Sign In or Account" aria-label="Sign In or Account">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span class="icon-label" id="authBtnLabel">Sign In</span>
         </button>
       </div>
     </div>
   </header>
+
+  <!-- Storefront View Wrapper (shown for guests and normal users) -->
+  <div id="storefrontView">
 
   <!-- Hero Section -->
   <section id="top" class="hero">
@@ -333,6 +336,86 @@
       <span>Built for seamless online ordering &amp; easy customization.</span>
     </div>
   </footer>
+  </div><!-- /#storefrontView -->
+
+  <!-- Full-Page Admin Dashboard (opens automatically when an Admin signs in via the unified Login) -->
+  <section id="adminPageView" class="admin-page" hidden>
+    <div class="container">
+      <div class="admin-page-topbar">
+        <div>
+          <p class="eyebrow" style="margin-bottom:4px">ADMINISTRATION</p>
+          <h2 style="margin:0;font-family:var(--font-serif);font-size:2.1rem">Tharunika Admin Studio</h2>
+          <p class="modal-sub" style="margin:4px 0 0">Signed in as <strong id="adminSignedInEmail">admin</strong></p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" id="adminPreviewStoreBtn">Preview Storefront</button>
+          <button class="btn btn-primary btn-sm" id="adminSignOutBtn">Sign Out</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" id="adminKpis"></div>
+
+      <div class="admin-tabs">
+        <button class="tab-btn active" data-admin-tab="orders">Orders</button>
+        <button class="tab-btn" data-admin-tab="products">Catalog &amp; Inventory</button>
+        <button class="tab-btn" data-admin-tab="addProduct">+ Add New Dress</button>
+        <button class="tab-btn" data-admin-tab="inquiries">Inquiries &amp; List</button>
+        <button class="tab-btn" data-admin-tab="settings">Store Settings</button>
+      </div>
+
+      <div id="adminTabOrders" class="admin-tab-panel"></div>
+      <div id="adminTabProducts" class="admin-tab-panel" hidden></div>
+      <div id="adminTabAddProduct" class="admin-tab-panel" hidden>
+        <form id="addProductForm" class="admin-product-form">
+          <div class="form-grid">
+            <label><span>Dress Name *</span><input type="text" name="name" required placeholder="e.g. Emerald Silk Anarkali" /></label>
+            <label>
+              <span>Category *</span>
+              <select name="category" required>
+                <option>Sarees</option>
+                <option>Lehengas</option>
+                <option>Kurtis & Sets</option>
+                <option>Evening Gowns</option>
+                <option>Western Dresses</option>
+              </select>
+            </label>
+            <label><span>Selling Price (₹) *</span><input type="number" name="price" min="1" required placeholder="4999" /></label>
+            <label><span>Original MRP (₹)</span><input type="number" name="mrp" min="1" placeholder="6499" /></label>
+            <label><span>Fabric</span><input type="text" name="fabric" placeholder="Pure Silk / Cotton / Satin" /></label>
+            <label><span>Color</span><input type="text" name="color" placeholder="Emerald Green" /></label>
+            <label><span>Available Sizes (comma-separated)</span><input type="text" name="sizes" value="XS, S, M, L, XL" /></label>
+            <label><span>Stock Quantity *</span><input type="number" name="stock" min="0" value="10" required /></label>
+            <label><span>Badge Label</span><input type="text" name="badge" placeholder="New Arrival" /></label>
+            <label><span>Image URL (or upload below)</span><input type="text" name="image_url" id="addProductImageUrl" placeholder="https://... or /uploads/..." /></label>
+          </div>
+          <label class="full-width">
+            <span>Upload Real Dress Photo (PNG / JPG / WEBP, max 5 MB)</span>
+            <input type="file" id="productPhotoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+          </label>
+          <label class="full-width"><span>Care Instructions</span><input type="text" name="care" value="Dry clean recommended." /></label>
+          <label class="full-width"><span>Description</span><textarea name="description" rows="3" placeholder="Describe the silhouette, embroidery, and occasion..."></textarea></label>
+          <label class="checkbox-inline"><input type="checkbox" name="featured" checked /><span>Feature this dress at the top of the storefront</span></label>
+          <p id="addProductMsg" class="feedback-msg"></p>
+          <button type="submit" class="btn btn-primary">Save Dress to Storefront</button>
+        </form>
+      </div>
+      <div id="adminTabInquiries" class="admin-tab-panel" hidden></div>
+      <div id="adminTabSettings" class="admin-tab-panel" hidden>
+        <form id="storeSettingsForm" class="admin-product-form">
+          <div class="form-grid">
+            <label><span>Shop Brand Name *</span><input type="text" name="store_name" required /></label>
+            <label><span>Brand Subtitle</span><input type="text" name="store_subtitle" /></label>
+            <label><span>WhatsApp Number (with country code)</span><input type="text" name="whatsapp_phone" placeholder="919876543210" /></label>
+            <label><span>Support Email</span><input type="email" name="support_email" /></label>
+          </div>
+          <label class="full-width"><span>Top Announcement Bar Text</span><input type="text" name="announcement" /></label>
+          <label class="full-width"><span>Boutique Address</span><input type="text" name="boutique_address" /></label>
+          <p id="settingsFeedback" class="feedback-msg"></p>
+          <button type="submit" class="btn btn-primary">Save Live Store Settings</button>
+        </form>
+      </div>
+    </div>
+  </section>
 
   <!-- Shopping Bag Drawer -->
   <div class="drawer-backdrop" id="cartBackdrop" hidden></div>
@@ -525,94 +608,49 @@
     </div>
   </div>
 
-  <!-- Admin Dashboard Modal -->
-  <div class="modal-backdrop" id="adminModal" hidden>
-    <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="adTitle">
-      <button class="close-btn modal-close" data-close-modal="adminModal" aria-label="Close">&times;</button>
-      <div class="admin-header-row">
-        <div>
-          <h3 id="adTitle">Tharunika Admin Studio</h3>
-          <p class="modal-sub">Manage your women's dress catalog, inventory, and customer orders.</p>
-        </div>
-        <button class="btn btn-outline btn-sm" id="adminLogoutBtn" hidden>Lock Admin</button>
+  <!-- Unified Sign In / Create Account Modal (Both Customers & Admin log in here) -->
+  <div class="modal-backdrop" id="authModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <button class="close-btn modal-close" data-close-modal="authModal" aria-label="Close">&times;</button>
+      <h3 id="authTitle">Welcome to Tharunika</h3>
+      <p class="modal-sub">Sign in with your account email and password.</p>
+
+      <div class="admin-tabs" style="margin-bottom:16px">
+        <button type="button" class="tab-btn active" data-auth-tab="login">Sign In</button>
+        <button type="button" class="tab-btn" data-auth-tab="register">Create Account</button>
       </div>
 
-      <!-- Admin Login -->
-      <form id="adminLoginForm" class="admin-login-box">
-        <label>
-          <span>Admin Passcode</span>
-          <input type="password" id="adminPasscodeInput" required placeholder="Enter passcode (default: tharunika2026)" />
-        </label>
-        <button type="submit" class="btn btn-primary">Unlock Dashboard</button>
-        <p id="adminLoginError" class="error-msg"></p>
+      <form id="unifiedLoginForm" style="display:grid;gap:12px">
+        <label><span>Email Address *</span><input type="email" name="email" required placeholder="you@example.com" autocomplete="email" /></label>
+        <label><span>Password *</span><input type="password" name="password" required placeholder="Enter your password" autocomplete="current-password" /></label>
+        <p id="loginError" class="error-msg"></p>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
       </form>
 
-      <!-- Admin Workspace -->
-      <div id="adminWorkspace" hidden>
-        <div class="kpi-grid" id="adminKpis"></div>
+      <form id="registerForm" style="display:grid;gap:12px" hidden>
+        <label><span>Full Name *</span><input type="text" name="name" required placeholder="e.g. Ananya Krishnan" /></label>
+        <label><span>Email Address *</span><input type="email" name="email" required placeholder="ananya@example.com" /></label>
+        <label><span>10-Digit Mobile Number</span><input type="tel" name="phone" maxlength="10" placeholder="9876543210" /></label>
+        <label><span>Password (min 6 chars) *</span><input type="password" name="password" required minlength="6" placeholder="Create a password" /></label>
+        <p id="registerError" class="error-msg"></p>
+        <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+      </form>
+    </div>
+  </div>
 
-        <div class="admin-tabs">
-          <button class="tab-btn active" data-admin-tab="orders">Orders</button>
-          <button class="tab-btn" data-admin-tab="products">Catalog &amp; Inventory</button>
-          <button class="tab-btn" data-admin-tab="addProduct">+ Add New Dress</button>
-          <button class="tab-btn" data-admin-tab="inquiries">Inquiries &amp; List</button>
-          <button class="tab-btn" data-admin-tab="settings">Store Settings</button>
+  <!-- Customer Account & My Orders Modal -->
+  <div class="modal-backdrop" id="accountModal" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="accTitle">
+      <button class="close-btn modal-close" data-close-modal="accountModal" aria-label="Close">&times;</button>
+      <div class="admin-header-row">
+        <div>
+          <h3 id="accTitle">My Account</h3>
+          <p class="modal-sub" id="accountUserInfo"></p>
         </div>
-
-        <div id="adminTabOrders" class="admin-tab-panel"></div>
-        <div id="adminTabProducts" class="admin-tab-panel" hidden></div>
-        <div id="adminTabAddProduct" class="admin-tab-panel" hidden>
-          <form id="addProductForm" class="admin-product-form">
-            <div class="form-grid">
-              <label><span>Dress Name *</span><input type="text" name="name" required placeholder="e.g. Emerald Silk Anarkali" /></label>
-              <label>
-                <span>Category *</span>
-                <select name="category" required>
-                  <option>Sarees</option>
-                  <option>Lehengas</option>
-                  <option>Kurtis & Sets</option>
-                  <option>Evening Gowns</option>
-                  <option>Western Dresses</option>
-                </select>
-              </label>
-              <label><span>Selling Price (₹) *</span><input type="number" name="price" min="1" required placeholder="4999" /></label>
-              <label><span>Original MRP (₹)</span><input type="number" name="mrp" min="1" placeholder="6499" /></label>
-              <label><span>Fabric</span><input type="text" name="fabric" placeholder="Pure Silk / Cotton / Satin" /></label>
-              <label><span>Color</span><input type="text" name="color" placeholder="Emerald Green" /></label>
-              <label><span>Available Sizes (comma-separated)</span><input type="text" name="sizes" value="XS, S, M, L, XL" /></label>
-              <label><span>Stock Quantity *</span><input type="number" name="stock" min="0" value="10" required /></label>
-              <label><span>Badge Label</span><input type="text" name="badge" placeholder="New Arrival" /></label>
-              <label><span>Image URL (or upload below)</span><input type="text" name="image_url" id="addProductImageUrl" placeholder="https://... or /uploads/..." /></label>
-            </div>
-            <label class="full-width">
-              <span>Upload Real Dress Photo (PNG / JPG / WEBP, max 5 MB)</span>
-              <input type="file" id="productPhotoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
-            </label>
-            <label class="full-width"><span>Care Instructions</span><input type="text" name="care" value="Dry clean recommended." /></label>
-            <label class="full-width"><span>Description</span><textarea name="description" rows="3" placeholder="Describe the silhouette, embroidery, and occasion..."></textarea></label>
-            <label class="checkbox-inline"><input type="checkbox" name="featured" checked /><span>Feature this dress at the top of the storefront</span></label>
-            <p id="addProductMsg" class="feedback-msg"></p>
-            <button type="submit" class="btn btn-primary">Save Dress to Storefront</button>
-          </form>
-        </div>
-
-        <div id="adminTabInquiries" class="admin-tab-panel" hidden></div>
-
-        <div id="adminTabSettings" class="admin-tab-panel" hidden>
-          <form id="storeSettingsForm" class="admin-product-form">
-            <div class="form-grid">
-              <label><span>Shop Brand Name *</span><input type="text" name="store_name" required /></label>
-              <label><span>Brand Subtitle</span><input type="text" name="store_subtitle" /></label>
-              <label><span>WhatsApp Number (with country code)</span><input type="text" name="whatsapp_phone" placeholder="919876543210" /></label>
-              <label><span>Support Email</span><input type="email" name="support_email" /></label>
-            </div>
-            <label class="full-width"><span>Top Announcement Bar Text</span><input type="text" name="announcement" /></label>
-            <label class="full-width"><span>Boutique Address</span><input type="text" name="boutique_address" /></label>
-            <p id="settingsFeedback" class="feedback-msg"></p>
-            <button type="submit" class="btn btn-primary">Save Live Store Settings</button>
-          </form>
-        </div>
+        <button class="btn btn-outline btn-sm" id="customerSignOutBtn">Sign Out</button>
       </div>
+      <h4 style="margin:0 0 10px">My Orders</h4>
+      <div id="myOrdersList" class="track-results"></div>
     </div>
   </div>
 

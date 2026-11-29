@@ -236,5 +236,66 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(updated["settings"]["store_name"], "THARUNIKA COUTURE")
 
 
+    def test_unified_login_user_and_admin_roles(self) -> None:
+        # 1. Register normal customer
+        status, reg = handle_api_request(
+            "POST",
+            "/api/auth/register",
+            body={
+                "name": "Ananya Krishnan",
+                "email": "ananya@example.com",
+                "phone": "9876543210",
+                "password": "userpass123",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(reg["user"]["role"], "user")
+        user_token = reg["token"]
+
+        # 2. Normal user login via unified endpoint returns role='user' and cannot access admin API
+        status, ulogin = handle_api_request(
+            "POST",
+            "/api/auth/login",
+            body={"email": "ananya@example.com", "password": "userpass123"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(ulogin["user"]["role"], "user")
+        status, _ = handle_api_request(
+            "GET", "/api/admin/orders", headers={"Authorization": f"Bearer {user_token}"}
+        )
+        self.assertEqual(status, 401)
+
+        # 3. Normal user can view their own orders
+        status, _ = handle_api_request(
+            "GET", "/api/orders/my", headers={"Authorization": f"Bearer {user_token}"}
+        )
+        self.assertEqual(status, 200)
+
+        # 4. Admin login via the exact same unified endpoint returns role='admin' and unlocks admin API
+        status, alogin = handle_api_request(
+            "POST",
+            "/api/auth/login",
+            body={"email": "admin@tharunika.in", "password": "tharunika2026"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(alogin["user"]["role"], "admin")
+        admin_token = alogin["token"]
+
+        status, _ = handle_api_request(
+            "GET", "/api/admin/orders", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+        self.assertEqual(status, 200)
+
+        # 5. Logout revokes session
+        status, _ = handle_api_request(
+            "POST", "/api/auth/logout", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+        self.assertEqual(status, 200)
+        status, _ = handle_api_request(
+            "GET", "/api/auth/me", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+        self.assertEqual(status, 401)
+
+
 if __name__ == "__main__":
     unittest.main()
