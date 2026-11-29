@@ -2,11 +2,13 @@ services:
   - type: web
     name: tharunika-boutique
     runtime: python
-    buildCommand: ""
+    buildCommand: pip install -r requirements.txt
     startCommand: python3 server.py
     envVars:
       - key: PORT
         value: "10000"
+      - key: DATABASE_URL
+        sync: false
       - key: ADMIN_EMAIL
         value: "gokkulnath9120@gmail.com"
       - key: ADMIN_PASSWORD

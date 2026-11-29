@@ -1,4 +1,4 @@
-"""SQLite database layer for Tharunika Women's Boutique."""
+"""Dual SQLite (local) + PostgreSQL (production DATABASE_URL) database layer for Tharunika."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import re
 import secrets
 import sqlite3
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,6 +36,76 @@ def _resolve_db_path() -> Path:
 
 
 DB_PATH = _resolve_db_path()
+
+
+def _get_database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+def is_postgres() -> bool:
+    return _get_database_url().startswith("postgresql://")
+
+
+class _DBSession:
+    """Thin unified wrapper over sqlite3 and psycopg connections."""
+
+    def __init__(self, conn: Any, pg: bool) -> None:
+        self._conn = conn
+        self.pg = pg
+
+    def _adapt(self, sql: str) -> str:
+        if not self.pg:
+            return sql
+        return sql.replace("?", "%s")
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
+        return self._conn.execute(self._adapt(sql), params)
+
+    def fetchone(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> dict[str, Any] | None:
+        cur = self.execute(sql, params)
+        row = cur.fetchone()
+        return dict(row) if row is not None else None
+
+    def fetchall(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[dict[str, Any]]:
+        cur = self.execute(sql, params)
+        return [dict(r) for r in cur.fetchall()]
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+
+@contextmanager
+def get_db() -> Iterator[_DBSession]:
+    db_url = _get_database_url()
+    if db_url.startswith("postgresql://"):
+        import psycopg
+        from psycopg.rows import dict_row
+
+        conn = psycopg.connect(db_url, row_factory=dict_row)
+        try:
+            yield _DBSession(conn, pg=True)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    else:
+        conn = sqlite3.connect(str(DB_PATH))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        try:
+            yield _DBSession(conn, pg=False)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "store_name": "THARUNIKA",
@@ -226,132 +297,154 @@ COUPONS: dict[str, dict[str, Any]] = {
 }
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
-
-
 def init_db() -> None:
-    with get_connection() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS products (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                slug TEXT UNIQUE NOT NULL,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                price INTEGER NOT NULL,
-                mrp INTEGER NOT NULL,
-                fabric TEXT NOT NULL DEFAULT '',
-                color TEXT NOT NULL DEFAULT '',
-                care TEXT NOT NULL DEFAULT '',
-                sizes_json TEXT NOT NULL DEFAULT '["S","M","L"]',
-                stock INTEGER NOT NULL DEFAULT 10,
-                featured INTEGER NOT NULL DEFAULT 0,
-                badge TEXT NOT NULL DEFAULT '',
-                image_url TEXT NOT NULL DEFAULT '',
-                description TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_number TEXT UNIQUE NOT NULL,
-                customer_name TEXT NOT NULL,
-                customer_email TEXT NOT NULL,
-                customer_phone TEXT NOT NULL,
-                address_line TEXT NOT NULL,
-                city TEXT NOT NULL,
-                state TEXT NOT NULL,
-                pincode TEXT NOT NULL,
-                items_json TEXT NOT NULL,
-                subtotal INTEGER NOT NULL,
-                discount INTEGER NOT NULL DEFAULT 0,
-                coupon_code TEXT NOT NULL DEFAULT '',
-                shipping_fee INTEGER NOT NULL DEFAULT 0,
-                tax_amount INTEGER NOT NULL DEFAULT 0,
-                total_amount INTEGER NOT NULL,
-                payment_method TEXT NOT NULL,
-                payment_status TEXT NOT NULL DEFAULT 'PENDING',
-                order_status TEXT NOT NULL DEFAULT 'PLACED',
-                razorpay_order_id TEXT NOT NULL DEFAULT '',
-                razorpay_payment_id TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS reviews (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product_id INTEGER NOT NULL,
-                customer_name TEXT NOT NULL,
-                rating INTEGER NOT NULL,
-                comment TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS inquiries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                email TEXT NOT NULL,
-                phone TEXT NOT NULL DEFAULT '',
-                topic TEXT NOT NULL DEFAULT 'General Inquiry',
-                message TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS subscribers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                email TEXT UNIQUE NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                phone TEXT NOT NULL DEFAULT '',
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL DEFAULT 'user',
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS sessions (
-                token TEXT PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                role TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-            """
+    pk = "SERIAL PRIMARY KEY" if is_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    statements = [
+        f"""
+        CREATE TABLE IF NOT EXISTS products (
+            id {pk},
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            mrp INTEGER NOT NULL,
+            fabric TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '',
+            care TEXT NOT NULL DEFAULT '',
+            sizes_json TEXT NOT NULL DEFAULT '["S","M","L"]',
+            stock INTEGER NOT NULL DEFAULT 10,
+            featured INTEGER NOT NULL DEFAULT 0,
+            badge TEXT NOT NULL DEFAULT '',
+            image_url TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
         )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS orders (
+            id {pk},
+            order_number TEXT UNIQUE NOT NULL,
+            customer_name TEXT NOT NULL,
+            customer_email TEXT NOT NULL,
+            customer_phone TEXT NOT NULL,
+            address_line TEXT NOT NULL,
+            city TEXT NOT NULL,
+            state TEXT NOT NULL,
+            pincode TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            subtotal INTEGER NOT NULL,
+            discount INTEGER NOT NULL DEFAULT 0,
+            coupon_code TEXT NOT NULL DEFAULT '',
+            shipping_fee INTEGER NOT NULL DEFAULT 0,
+            tax_amount INTEGER NOT NULL DEFAULT 0,
+            total_amount INTEGER NOT NULL,
+            payment_method TEXT NOT NULL,
+            payment_status TEXT NOT NULL DEFAULT 'PENDING',
+            order_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+            razorpay_order_id TEXT NOT NULL DEFAULT '',
+            razorpay_payment_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS reviews (
+            id {pk},
+            product_id INTEGER NOT NULL,
+            customer_name TEXT NOT NULL,
+            rating INTEGER NOT NULL,
+            comment TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS inquiries (
+            id {pk},
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            topic TEXT NOT NULL DEFAULT 'General Inquiry',
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS subscribers (
+            id {pk},
+            email TEXT UNIQUE NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS users (
+            id {pk},
+            name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'user',
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            token TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+        """,
+    ]
+
+    with get_db() as conn:
+        for stmt in statements:
+            conn.execute(stmt)
 
         for k, v in DEFAULT_SETTINGS.items():
-            conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                (k, v),
+            )
 
-        admin_email = os.environ.get("ADMIN_EMAIL", "gokkulnath9120@gmail.com").strip().lower() or "gokkulnath9120@gmail.com"
-        admin_password = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSCODE", "tharunika2026")).strip() or "tharunika2026"
-        existing_admin = conn.execute("SELECT id, role FROM users WHERE LOWER(email) = LOWER(?)", (admin_email,)).fetchone()
+        admin_email = (
+            os.environ.get("ADMIN_EMAIL", "gokkulnath9120@gmail.com").strip().lower()
+            or "gokkulnath9120@gmail.com"
+        )
+        explicit_admin_pw = os.environ.get("ADMIN_PASSWORD", "").strip()
+        admin_password = (
+            explicit_admin_pw
+            or os.environ.get("ADMIN_PASSCODE", "tharunika2026").strip()
+            or "tharunika2026"
+        )
+        existing_admin = conn.fetchone(
+            "SELECT id, role, password_hash FROM users WHERE LOWER(email) = LOWER(?)",
+            (admin_email,),
+        )
         if not existing_admin:
             now = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
                 ("Tharunika Admin", admin_email, "9876543210", hash_password(admin_password), now),
             )
-            conn.commit()
-        elif existing_admin["role"] != "admin":
-            conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing_admin["id"],))
-            conn.execute("UPDATE sessions SET role = 'admin' WHERE user_id = ?", (existing_admin["id"],))
-            conn.commit()
+        else:
+            if existing_admin["role"] != "admin":
+                conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing_admin["id"],))
+                conn.execute("UPDATE sessions SET role = 'admin' WHERE user_id = ?", (existing_admin["id"],))
+            if explicit_admin_pw and not verify_password(explicit_admin_pw, existing_admin["password_hash"]):
+                conn.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    (hash_password(explicit_admin_pw), existing_admin["id"]),
+                )
 
-        count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-        if count == 0:
+        prod_row = conn.fetchone("SELECT COUNT(*) AS cnt FROM products")
+        if prod_row and int(prod_row["cnt"]) == 0:
             now = datetime.now(timezone.utc).isoformat()
             for item in SEED_PRODUCTS:
                 conn.execute(
@@ -379,10 +472,9 @@ def init_db() -> None:
                         now,
                     ),
                 )
-            conn.commit()
 
-        rev_count = conn.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
-        if rev_count == 0:
+        rev_row = conn.fetchone("SELECT COUNT(*) AS cnt FROM reviews")
+        if rev_row and int(rev_row["cnt"]) == 0:
             now = datetime.now(timezone.utc).isoformat()
             seed_reviews = [
                 (1, "Meenakshi R.", 5, "The crimson zari work is breathtaking in person and the blouse fit was spot-on."),
@@ -391,15 +483,14 @@ def init_db() -> None:
                 (6, "Sneha Krishnan", 5, "Rich midnight velvet with a flattering structured bodice. Arrived neatly packed in 3 days."),
             ]
             for pid, cname, rating, comment in seed_reviews:
-                if conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
+                if conn.fetchone("SELECT 1 AS ok FROM products WHERE id = ?", (pid,)):
                     conn.execute(
                         "INSERT INTO reviews (product_id, customer_name, rating, comment, created_at) VALUES (?, ?, ?, ?, ?)",
                         (pid, cname, rating, comment, now),
                     )
-            conn.commit()
 
 
-def _serialize_product(row: sqlite3.Row) -> dict[str, Any]:
+def _serialize_product(row: dict[str, Any]) -> dict[str, Any]:
     data = dict(row)
     try:
         data["sizes"] = json.loads(data.pop("sizes_json", "[]"))
@@ -409,7 +500,7 @@ def _serialize_product(row: sqlite3.Row) -> dict[str, Any]:
     return data
 
 
-def _serialize_order(row: sqlite3.Row) -> dict[str, Any]:
+def _serialize_order(row: dict[str, Any]) -> dict[str, Any]:
     data = dict(row)
     try:
         data["items"] = json.loads(data.pop("items_json", "[]"))
@@ -420,24 +511,23 @@ def _serialize_order(row: sqlite3.Row) -> dict[str, Any]:
 
 def get_settings() -> dict[str, str]:
     result = dict(DEFAULT_SETTINGS)
-    with get_connection() as conn:
-        for row in conn.execute("SELECT key, value FROM settings").fetchall():
+    with get_db() as conn:
+        for row in conn.fetchall("SELECT key, value FROM settings"):
             result[row["key"]] = row["value"]
     return result
 
 
 def update_settings(payload: dict[str, Any]) -> dict[str, str]:
     allowed_keys = set(DEFAULT_SETTINGS.keys())
-    with get_connection() as conn:
+    with get_db() as conn:
         for key, value in payload.items():
             if key in allowed_keys and value is not None:
                 cleaned = str(value).strip()
                 if cleaned:
                     conn.execute(
-                        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                         (key, cleaned),
                     )
-        conn.commit()
     return get_settings()
 
 
@@ -455,8 +545,11 @@ def list_products(
         params.append(category.strip())
 
     if search:
-        term = f"%{search.strip()}%"
-        query += " AND (name LIKE ? OR description LIKE ? OR fabric LIKE ? OR color LIKE ? OR category LIKE ?)"
+        term = f"%{search.strip().lower()}%"
+        query += (
+            " AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? "
+            "OR LOWER(fabric) LIKE ? OR LOWER(color) LIKE ? OR LOWER(category) LIKE ?)"
+        )
         params.extend([term, term, term, term, term])
 
     order_by = "featured DESC, id ASC"
@@ -469,8 +562,8 @@ def list_products(
 
     query += f" ORDER BY {order_by}"
 
-    with get_connection() as conn:
-        rows = conn.execute(query, params).fetchall()
+    with get_db() as conn:
+        rows = conn.fetchall(query, params)
 
     products = [_serialize_product(row) for row in rows]
     if size and size.lower() != "all":
@@ -482,8 +575,8 @@ def list_products(
 
 
 def get_product(product_id: int) -> dict[str, Any] | None:
-    with get_connection() as conn:
-        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    with get_db() as conn:
+        row = conn.fetchone("SELECT * FROM products WHERE id = ?", (product_id,))
     return _serialize_product(row) if row else None
 
 
@@ -501,13 +594,14 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
     mrp = max(price, int(payload.get("mrp") or price))
     stock = max(0, int(payload.get("stock", 10)))
 
-    with get_connection() as conn:
-        cur = conn.execute(
+    with get_db() as conn:
+        row = conn.fetchone(
             """
             INSERT INTO products (
                 slug, name, category, price, mrp, fabric, color, care,
                 sizes_json, stock, featured, badge, image_url, description, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING *
             """,
             (
                 slug,
@@ -528,12 +622,8 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
                 now,
             ),
         )
-        conn.commit()
-        new_id = cur.lastrowid
-
-    created = get_product(int(new_id))
-    assert created is not None
-    return created
+    assert row is not None
+    return _serialize_product(row)
 
 
 def update_product(product_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -549,7 +639,7 @@ def update_product(product_id: int, payload: dict[str, Any]) -> dict[str, Any] |
     mrp = max(price, int(payload.get("mrp", existing["mrp"])))
     stock = max(0, int(payload.get("stock", existing["stock"])))
 
-    with get_connection() as conn:
+    with get_db() as conn:
         conn.execute(
             """
             UPDATE products
@@ -576,22 +666,20 @@ def update_product(product_id: int, payload: dict[str, Any]) -> dict[str, Any] |
                 product_id,
             ),
         )
-        conn.commit()
 
     return get_product(product_id)
 
 
 def delete_product(product_id: int) -> bool:
-    with get_connection() as conn:
+    with get_db() as conn:
         cur = conn.execute("DELETE FROM products WHERE id = ?", (product_id,))
-        conn.commit()
         return cur.rowcount > 0
 
 
 def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
-        cur = conn.execute(
+    with get_db() as conn:
+        row = conn.fetchone(
             """
             INSERT INTO orders (
                 order_number, customer_name, customer_email, customer_phone,
@@ -600,6 +688,7 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 payment_method, payment_status, order_status,
                 razorpay_order_id, razorpay_payment_id, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING *
             """,
             (
                 order_data["order_number"],
@@ -625,22 +714,27 @@ def create_order_record(order_data: dict[str, Any]) -> dict[str, Any]:
                 now,
             ),
         )
-        conn.commit()
-        order_id = cur.lastrowid
-
-    with get_connection() as conn:
-        row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    assert row is not None
     return _serialize_order(row)
 
 
 def decrement_stock(items: list[dict[str, Any]]) -> None:
-    with get_connection() as conn:
+    with get_db() as conn:
+        for item in items:
+            qty = int(item["quantity"])
+            conn.execute(
+                "UPDATE products SET stock = CASE WHEN stock > ? THEN stock - ? ELSE 0 END WHERE id = ?",
+                (qty, qty, int(item["product_id"])),
+            )
+
+
+def restore_stock(items: list[dict[str, Any]]) -> None:
+    with get_db() as conn:
         for item in items:
             conn.execute(
-                "UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?",
+                "UPDATE products SET stock = stock + ? WHERE id = ?",
                 (int(item["quantity"]), int(item["product_id"])),
             )
-        conn.commit()
 
 
 def mark_order_paid(
@@ -648,10 +742,8 @@ def mark_order_paid(
     razorpay_order_id: str,
     razorpay_payment_id: str,
 ) -> dict[str, Any] | None:
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM orders WHERE order_number = ?", (order_number,)
-        ).fetchone()
+    with get_db() as conn:
+        row = conn.fetchone("SELECT * FROM orders WHERE order_number = ?", (order_number,))
         if not row:
             return None
 
@@ -669,7 +761,6 @@ def mark_order_paid(
             """,
             (razorpay_order_id, razorpay_payment_id, order_number),
         )
-        conn.commit()
 
     if was_pending:
         decrement_stock(order["items"])
@@ -678,11 +769,11 @@ def mark_order_paid(
 
 
 def find_order_by_number(order_number: str) -> dict[str, Any] | None:
-    with get_connection() as conn:
-        row = conn.execute(
+    with get_db() as conn:
+        row = conn.fetchone(
             "SELECT * FROM orders WHERE UPPER(order_number) = UPPER(?)",
             (order_number.strip(),),
-        ).fetchone()
+        )
     return _serialize_order(row) if row else None
 
 
@@ -690,8 +781,8 @@ def track_orders(query: str) -> list[dict[str, Any]]:
     cleaned = query.strip()
     if not cleaned:
         return []
-    with get_connection() as conn:
-        rows = conn.execute(
+    with get_db() as conn:
+        rows = conn.fetchall(
             """
             SELECT * FROM orders
             WHERE UPPER(order_number) = UPPER(?)
@@ -701,24 +792,14 @@ def track_orders(query: str) -> list[dict[str, Any]]:
             LIMIT 10
             """,
             (cleaned, cleaned, cleaned),
-        ).fetchall()
+        )
     return [_serialize_order(r) for r in rows]
 
 
 def list_all_orders() -> list[dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()
+    with get_db() as conn:
+        rows = conn.fetchall("SELECT * FROM orders ORDER BY id DESC")
     return [_serialize_order(r) for r in rows]
-
-
-def restore_stock(items: list[dict[str, Any]]) -> None:
-    with get_connection() as conn:
-        for item in items:
-            conn.execute(
-                "UPDATE products SET stock = stock + ? WHERE id = ?",
-                (int(item["quantity"]), int(item["product_id"])),
-            )
-        conn.commit()
 
 
 def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | None:
@@ -731,12 +812,11 @@ def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | 
     if not existing:
         return None
 
-    with get_connection() as conn:
+    with get_db() as conn:
         conn.execute(
             "UPDATE orders SET order_status = ? WHERE UPPER(order_number) = UPPER(?)",
             (status_upper, order_number.strip()),
         )
-        conn.commit()
 
     if status_upper == "CANCELLED" and existing["order_status"] != "CANCELLED":
         restore_stock(existing["items"])
@@ -745,59 +825,53 @@ def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | 
 
 
 def list_reviews(product_id: int) -> list[dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute(
+    with get_db() as conn:
+        return conn.fetchall(
             "SELECT * FROM reviews WHERE product_id = ? ORDER BY id DESC",
             (product_id,),
-        ).fetchall()
-    return [dict(r) for r in rows]
+        )
 
 
 def add_review(product_id: int, customer_name: str, rating: int, comment: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
-        cur = conn.execute(
-            "INSERT INTO reviews (product_id, customer_name, rating, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+    with get_db() as conn:
+        row = conn.fetchone(
+            "INSERT INTO reviews (product_id, customer_name, rating, comment, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *",
             (product_id, customer_name, rating, comment, now),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM reviews WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return dict(row)
+    assert row is not None
+    return row
 
 
 def create_inquiry(name: str, email: str, phone: str, topic: str, message: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
-        cur = conn.execute(
-            "INSERT INTO inquiries (name, email, phone, topic, message, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    with get_db() as conn:
+        row = conn.fetchone(
+            "INSERT INTO inquiries (name, email, phone, topic, message, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *",
             (name, email, phone, topic, message, now),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM inquiries WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return dict(row)
+    assert row is not None
+    return row
 
 
 def list_inquiries() -> list[dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 100").fetchall()
-    return [dict(r) for r in rows]
+    with get_db() as conn:
+        return conn.fetchall("SELECT * FROM inquiries ORDER BY id DESC LIMIT 100")
 
 
 def add_subscriber(email: str) -> bool:
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
+    with get_db() as conn:
         cur = conn.execute(
-            "INSERT OR IGNORE INTO subscribers (email, created_at) VALUES (?, ?)",
+            "INSERT INTO subscribers (email, created_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING",
             (email.lower().strip(), now),
         )
-        conn.commit()
         return cur.rowcount > 0
 
 
 def list_subscribers() -> list[dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM subscribers ORDER BY id DESC LIMIT 200").fetchall()
-    return [dict(r) for r in rows]
+    with get_db() as conn:
+        return conn.fetchall("SELECT * FROM subscribers ORDER BY id DESC LIMIT 200")
 
 
 def save_uploaded_image(filename: str, data_url: str) -> str:
@@ -833,7 +907,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def _public_user(row: sqlite3.Row) -> dict[str, Any]:
+def _public_user(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
@@ -846,22 +920,21 @@ def _public_user(row: sqlite3.Row) -> dict[str, Any]:
 def register_user(name: str, email: str, password: str, phone: str = "") -> dict[str, Any]:
     norm_email = email.strip().lower()
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,)).fetchone():
+    with get_db() as conn:
+        if conn.fetchone("SELECT 1 AS ok FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,)):
             raise ValueError("An account with this email already exists. Please sign in instead.")
-        cur = conn.execute(
-            "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'user', ?)",
+        row = conn.fetchone(
+            "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'user', ?) RETURNING *",
             (name.strip(), norm_email, phone.strip(), hash_password(password), now),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+    assert row is not None
     return _public_user(row)
 
 
 def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
     norm_email = email.strip().lower()
-    with get_connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,)).fetchone()
+    with get_db() as conn:
+        row = conn.fetchone("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (norm_email,))
     if not row or not verify_password(password, row["password_hash"]):
         return None
     return _public_user(row)
@@ -870,12 +943,11 @@ def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
 def create_session(user: dict[str, Any]) -> str:
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc).isoformat()
-    with get_connection() as conn:
+    with get_db() as conn:
         conn.execute(
             "INSERT INTO sessions (token, user_id, role, created_at) VALUES (?, ?, ?, ?)",
             (token, int(user["id"]), str(user["role"]), now),
         )
-        conn.commit()
     return token
 
 
@@ -883,34 +955,33 @@ def get_user_by_token(token: str) -> dict[str, Any] | None:
     cleaned = token.strip()
     if not cleaned:
         return None
-    with get_connection() as conn:
-        row = conn.execute(
+    with get_db() as conn:
+        row = conn.fetchone(
             """
             SELECT u.* FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token = ?
             """,
             (cleaned,),
-        ).fetchone()
+        )
     return _public_user(row) if row else None
 
 
 def delete_session(token: str) -> None:
-    with get_connection() as conn:
+    with get_db() as conn:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token.strip(),))
-        conn.commit()
 
 
 def list_orders_for_user(email: str, phone: str = "") -> list[dict[str, Any]]:
-    with get_connection() as conn:
+    with get_db() as conn:
         if phone.strip():
-            rows = conn.execute(
+            rows = conn.fetchall(
                 "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) OR customer_phone = ? ORDER BY id DESC LIMIT 30",
                 (email.strip(), phone.strip()),
-            ).fetchall()
+            )
         else:
-            rows = conn.execute(
+            rows = conn.fetchall(
                 "SELECT * FROM orders WHERE LOWER(customer_email) = LOWER(?) ORDER BY id DESC LIMIT 30",
                 (email.strip(),),
-            ).fetchall()
+            )
     return [_serialize_order(r) for r in rows]
