@@ -36,7 +36,7 @@ def get_razorpay_config() -> dict[str, Any]:
     if not is_live_configured and _is_deployed():
         raise RuntimeError("Live Razorpay credentials are required in production.")
     return {
-        "key_id": key_id if is_live_configured else "rzp_test_tharunika_demo",
+        "key_id": key_id if is_live_configured else "rzp_test_style_muse_demo",
         "key_secret": key_secret.encode("utf-8") if is_live_configured else _DEMO_SIGNING_SECRET,
         "mode": "razorpay" if is_live_configured else "demo",
     }

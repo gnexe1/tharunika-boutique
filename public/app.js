@@ -9,7 +9,7 @@
 
   const state = {
     config: {
-      store_name: "THARUNIKA",
+      store_name: "The Style Muse",
       store_subtitle: "WOMEN'S ATELIER",
       free_shipping_threshold: 2999,
       shipping_fee: 149,
@@ -285,7 +285,7 @@
     if (cfg.whatsapp_phone) {
       const digits = String(cfg.whatsapp_phone).replace(/[^0-9]/g, "");
       const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(
-        "Hi! I would love styling or sizing help from " + (cfg.store_name || "Tharunika") + "."
+        "Hi! I would love styling or sizing help from " + (cfg.store_name || "The Style Muse") + "."
       )}`;
       ["whatsappFloatBtn", "whatsappInlineBtn"].forEach((id) => {
         const a = document.getElementById(id);
@@ -775,7 +775,7 @@
       key: rp.key_id,
       amount: rp.amount,
       currency: rp.currency,
-      name: state.config.store_name || "Tharunika Women's Atelier",
+      name: state.config.store_name || "The Style Muse",
       description: `Order ${order.order_number}`,
       order_id: rp.id,
       prefill: {

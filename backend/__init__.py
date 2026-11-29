@@ -1,1 +1,1 @@
-"""Tharunika Women's Dress Shop backend package."""
+"""The Style Muse backend package."""

@@ -1,4 +1,4 @@
-"""End-to-end API and asset verification tests for Tharunika Women's Atelier."""
+"""End-to-end API and asset verification tests for The Style Muse."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from backend import db  # noqa: E402
 from backend.app import handle_api_request  # noqa: E402
 
 
-class TharunikaStoreTest(unittest.TestCase):
+class StyleMuseStoreTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         db.init_db()
@@ -93,7 +93,7 @@ class TharunikaStoreTest(unittest.TestCase):
             "/api/cart/quote",
             body={
                 "items": [{"product_id": first["id"], "size": "M", "quantity": 1}],
-                "coupon_code": "THARUNIKA10",
+                "coupon_code": "FIRSTORDER",
             },
         )
         self.assertEqual(status, 200)
@@ -117,7 +117,7 @@ class TharunikaStoreTest(unittest.TestCase):
             body={
                 "customer": customer,
                 "items": [{"product_id": first["id"], "size": "M", "quantity": 1}],
-                "coupon_code": "THARUNIKA10",
+                "coupon_code": "FIRSTORDER",
                 "payment_method": "RAZORPAY",
             },
         )
@@ -251,11 +251,11 @@ class TharunikaStoreTest(unittest.TestCase):
         status, updated = handle_api_request(
             "PUT",
             "/api/admin/settings",
-            body={"store_name": "THARUNIKA COUTURE"},
+            body={"store_name": "The Style Muse Couture"},
             headers=hdrs,
         )
         self.assertEqual(status, 200)
-        self.assertEqual(updated["settings"]["store_name"], "THARUNIKA COUTURE")
+        self.assertEqual(updated["settings"]["store_name"], "The Style Muse Couture")
 
 
     def test_unified_login_user_and_admin_roles(self) -> None:

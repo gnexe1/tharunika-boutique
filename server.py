@@ -1,4 +1,4 @@
-"""Local development and production HTTP server for Tharunika Women's Dress Shop."""
+"""Local development and production HTTP server for The Style Muse."""
 
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ def load_dotenv() -> None:
             os.environ[key] = value
 
 
-class TharunikaHandler(BaseHTTPRequestHandler):
-    server_version = "TharunikaBoutique/1.0"
+class StyleMuseHandler(BaseHTTPRequestHandler):
+    server_version = "StyleMuse/1.0"
 
     def _send_json(self, status: int, payload: dict) -> None:
         encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -130,7 +130,7 @@ class TharunikaHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         # BaseHTTPRequestHandler's request line includes query parameters, which can contain PII.
-        print(f"[Tharunika] {self.address_string()} - request completed")
+        print(f"[The Style Muse] {self.address_string()} - request completed")
 
     def _send_security_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -155,12 +155,12 @@ def main() -> None:
     init_db()
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8000"))
-    server = ThreadingHTTPServer((host, port), TharunikaHandler)
-    print(f"Tharunika Women's Atelier running at http://localhost:{port}")
+    server = ThreadingHTTPServer((host, port), StyleMuseHandler)
+    print(f"The Style Muse running at http://localhost:{port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Tharunika server...")
+        print("\nShutting down The Style Muse server...")
     finally:
         server.server_close()
 

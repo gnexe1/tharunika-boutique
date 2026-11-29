@@ -1,4 +1,4 @@
-# Tharunika — Women's Boutique
+# The Style Muse
 
 A small storefront and REST API built with Python, SQLite for local development, PostgreSQL for hosted deployments, and Razorpay for production payments.
 

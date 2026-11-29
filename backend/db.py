@@ -1,4 +1,4 @@
-"""Dual SQLite (local) + PostgreSQL (production DATABASE_URL) database layer for Tharunika."""
+"""Dual SQLite (local) + PostgreSQL (production DATABASE_URL) database layer for The Style Muse."""
 
 from __future__ import annotations
 
@@ -138,10 +138,10 @@ def get_db() -> Iterator[_DBSession]:
 
 
 DEFAULT_SETTINGS: dict[str, str] = {
-    "store_name": "THARUNIKA",
+    "store_name": "The Style Muse",
     "store_subtitle": "WOMEN'S ATELIER",
     "tagline": "Exclusive Women's Couture & Everyday Elegance",
-    "announcement": "Exclusive Women's Boutique • Complimentary Pan-India Shipping above ₹2,999 • Use code THARUNIKA10 for 10% off",
+    "announcement": "Exclusive Women's Boutique • Complimentary Pan-India Shipping above ₹2,999 • Use code FIRSTORDER for 10% off",
     "whatsapp_phone": "919876543210",
     "support_email": "concierge@tharunika.in",
     "boutique_address": "Nungambakkam High Road, Chennai, Tamil Nadu",
@@ -303,8 +303,8 @@ SEED_PRODUCTS: list[dict[str, Any]] = [
 ]
 
 COUPONS: dict[str, dict[str, Any]] = {
-    "THARUNIKA10": {
-        "code": "THARUNIKA10",
+    "FIRSTORDER": {
+        "code": "FIRSTORDER",
         "type": "percent",
         "value": 10,
         "min_order": 1500,
@@ -473,6 +473,15 @@ def _initialize_db() -> None:
                 (k, v),
             )
 
+        conn.execute(
+            "UPDATE settings SET value = ? WHERE key = 'store_name' AND UPPER(value) = 'THARUNIKA'",
+            ("The Style Muse",),
+        )
+        conn.execute(
+            "UPDATE settings SET value = REPLACE(value, 'THARUNIKA10', 'FIRSTORDER') "
+            "WHERE key = 'announcement' AND INSTR(value, 'THARUNIKA10') > 0"
+        )
+
         admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
         explicit_admin_pw = os.environ.get("ADMIN_PASSWORD", "").strip()
         if not admin_email or not explicit_admin_pw:
@@ -491,9 +500,13 @@ def _initialize_db() -> None:
             now = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 "INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
-                ("Tharunika Admin", admin_email, "", hash_password(explicit_admin_pw), now),
+                ("The Style Muse Admin", admin_email, "", hash_password(explicit_admin_pw), now),
             )
         else:
+            conn.execute(
+                "UPDATE users SET name = 'The Style Muse Admin' WHERE id = ? AND name = 'Tharunika Admin'",
+                (existing_admin["id"],),
+            )
             if existing_admin["role"] != "admin":
                 conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing_admin["id"],))
             if explicit_admin_pw and not verify_password(explicit_admin_pw, existing_admin["password_hash"]):

@@ -1,4 +1,4 @@
-"""Core REST API router for Tharunika Women's Dress Shop."""
+"""Core REST API router for The Style Muse."""
 
 from __future__ import annotations
 
@@ -146,7 +146,7 @@ def handle_api_request(
             cfg = get_razorpay_config()
             return 200, {
                 "status": "ok",
-                "store": "Tharunika Women's Atelier",
+                "store": "The Style Muse",
                 "payment_mode": cfg["mode"],
             }
 
