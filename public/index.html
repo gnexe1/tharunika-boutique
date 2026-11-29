@@ -186,6 +186,117 @@
     </div>
   </main>
 
+  <!-- About Our Atelier -->
+  <section id="about" class="story-section">
+    <div class="container story-grid">
+      <div>
+        <p class="eyebrow">OUR ATELIER</p>
+        <h2>Designed Exclusively for Women, Tailored to Last.</h2>
+        <p class="story-text">
+          Every silhouette at Tharunika begins with hand-selected natural silks, breathable mulmul cottons, and luminous zari borders. From intimate haldi mornings to grand evening receptions, our women-led studio focuses on flattering drape, all-day comfort, and dependable Pan-India delivery.
+        </p>
+        <div class="story-highlights">
+          <div><strong>Handpicked Fabrics</strong><span>Pure silk, Chanderi &amp; breathable cotton linings</span></div>
+          <div><strong>Custom Blouse &amp; Hem Notes</strong><span>Tell us your fit preferences via Concierge</span></div>
+          <div><strong>Insured Express Dispatch</strong><span>Ships within 24–48 hours with live tracking</span></div>
+        </div>
+      </div>
+      <div class="story-card">
+        <p class="eyebrow">ATELIER PROMISE</p>
+        <h3>Need Bridal Styling or Custom Sizing?</h3>
+        <p>Message our stylists for fabric close-ups, blouse measurements, or group wedding orders.</p>
+        <div class="story-contact-meta">
+          <div><strong>Boutique Studio:</strong> <span data-store-address>Nungambakkam High Road, Chennai, Tamil Nadu</span></div>
+          <div><strong>Concierge Email:</strong> <span data-store-email>concierge@tharunika.in</span></div>
+        </div>
+        <a href="#contact" class="btn btn-primary btn-sm" style="margin-top:14px">Book Styling / Contact Us</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ & Policies -->
+  <section id="faq" class="faq-section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">HELP &amp; POLICIES</p>
+          <h2>Frequently Asked Questions</h2>
+        </div>
+      </div>
+      <div class="faq-grid">
+        <details class="faq-item" open>
+          <summary>How fast do you deliver across India?</summary>
+          <p>Ready-to-ship dresses dispatch within 24–48 hours and typically arrive in 3–5 business days across metro cities and 5–7 days nationwide. Shipping is free on orders above ₹2,999.</p>
+        </details>
+        <details class="faq-item">
+          <summary>What is your size exchange &amp; return policy?</summary>
+          <p>We offer a hassle-free 7-day size exchange on all unworn garments with original tags intact. Simply message our concierge with your Order ID and requested size.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Are online payments secure? Do you offer Cash on Delivery?</summary>
+          <p>Yes! All online payments are processed via Razorpay with encrypted UPI, Credit/Debit Card, and Net Banking support. Cash on Delivery (COD) is also available at checkout.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Can I request custom sleeve length or bridal consultations?</summary>
+          <p>Absolutely. Use the Contact &amp; Custom Tailoring form below or tap our WhatsApp Concierge button to share your measurements before placing your order.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- Contact & Newsletter -->
+  <section id="contact" class="contact-section">
+    <div class="container contact-grid">
+      <div class="contact-card">
+        <p class="eyebrow">CONCIERGE &amp; CUSTOM TAILORING</p>
+        <h2>Write to Our Stylists</h2>
+        <p class="modal-sub">Questions about sizing, bulk bridal orders, or fabric care? We reply within a few hours.</p>
+        <form id="contactForm" class="contact-form">
+          <div class="form-grid">
+            <label><span>Your Name *</span><input type="text" name="name" required placeholder="Your full name" /></label>
+            <label><span>Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
+          </div>
+          <div class="form-grid">
+            <label><span>Phone / WhatsApp</span><input type="tel" name="phone" placeholder="9876543210" /></label>
+            <label>
+              <span>Topic</span>
+              <select name="topic">
+                <option>Custom Tailoring / Sizing</option>
+                <option>Bridal Consultation</option>
+                <option>Order Support</option>
+                <option>General Inquiry</option>
+              </select>
+            </label>
+          </div>
+          <label class="full-width"><span>Message *</span><textarea name="message" rows="3" required placeholder="Tell us which dress or occasion you're shopping for..."></textarea></label>
+          <p id="contactFeedback" class="feedback-msg"></p>
+          <button type="submit" class="btn btn-primary">Send Message</button>
+        </form>
+      </div>
+
+      <div class="newsletter-card">
+        <p class="eyebrow">PRIVATE LIST</p>
+        <h2>Get Early Access to Festive Drops</h2>
+        <p>Join our women's insider list for new saree weaves, bridal previews, and exclusive seasonal codes.</p>
+        <form id="newsletterForm" class="newsletter-form">
+          <input type="email" id="newsletterEmail" required placeholder="Enter your email address" aria-label="Email for newsletter" />
+          <button type="submit" class="btn btn-primary">Join Private List</button>
+        </form>
+        <p id="newsletterFeedback" class="feedback-msg"></p>
+        <div class="whatsapp-box">
+          <strong>Prefer WhatsApp?</strong>
+          <span>Chat directly with our styling desk for instant size advice.</span>
+          <a id="whatsappInlineBtn" href="https://wa.me/919876543210" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="margin-top:8px">Chat on WhatsApp</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Floating WhatsApp Concierge -->
+  <a id="whatsappFloatBtn" class="whatsapp-float" href="https://wa.me/919876543210" target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp">
+    <span>WhatsApp Stylist</span>
+  </a>
+
   <!-- Footer -->
   <footer class="site-footer">
     <div class="container footer-grid">
@@ -444,6 +555,8 @@
           <button class="tab-btn active" data-admin-tab="orders">Orders</button>
           <button class="tab-btn" data-admin-tab="products">Catalog &amp; Inventory</button>
           <button class="tab-btn" data-admin-tab="addProduct">+ Add New Dress</button>
+          <button class="tab-btn" data-admin-tab="inquiries">Inquiries &amp; List</button>
+          <button class="tab-btn" data-admin-tab="settings">Store Settings</button>
         </div>
 
         <div id="adminTabOrders" class="admin-tab-panel"></div>
@@ -469,13 +582,34 @@
               <label><span>Available Sizes (comma-separated)</span><input type="text" name="sizes" value="XS, S, M, L, XL" /></label>
               <label><span>Stock Quantity *</span><input type="number" name="stock" min="0" value="10" required /></label>
               <label><span>Badge Label</span><input type="text" name="badge" placeholder="New Arrival" /></label>
-              <label><span>Image URL (or /assets/...)</span><input type="text" name="image_url" placeholder="https://... or /assets/fallback-dress.svg" /></label>
+              <label><span>Image URL (or upload below)</span><input type="text" name="image_url" id="addProductImageUrl" placeholder="https://... or /uploads/..." /></label>
             </div>
+            <label class="full-width">
+              <span>Upload Real Dress Photo (PNG / JPG / WEBP, max 5 MB)</span>
+              <input type="file" id="productPhotoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+            </label>
             <label class="full-width"><span>Care Instructions</span><input type="text" name="care" value="Dry clean recommended." /></label>
             <label class="full-width"><span>Description</span><textarea name="description" rows="3" placeholder="Describe the silhouette, embroidery, and occasion..."></textarea></label>
             <label class="checkbox-inline"><input type="checkbox" name="featured" checked /><span>Feature this dress at the top of the storefront</span></label>
             <p id="addProductMsg" class="feedback-msg"></p>
             <button type="submit" class="btn btn-primary">Save Dress to Storefront</button>
+          </form>
+        </div>
+
+        <div id="adminTabInquiries" class="admin-tab-panel" hidden></div>
+
+        <div id="adminTabSettings" class="admin-tab-panel" hidden>
+          <form id="storeSettingsForm" class="admin-product-form">
+            <div class="form-grid">
+              <label><span>Shop Brand Name *</span><input type="text" name="store_name" required /></label>
+              <label><span>Brand Subtitle</span><input type="text" name="store_subtitle" /></label>
+              <label><span>WhatsApp Number (with country code)</span><input type="text" name="whatsapp_phone" placeholder="919876543210" /></label>
+              <label><span>Support Email</span><input type="email" name="support_email" /></label>
+            </div>
+            <label class="full-width"><span>Top Announcement Bar Text</span><input type="text" name="announcement" /></label>
+            <label class="full-width"><span>Boutique Address</span><input type="text" name="boutique_address" /></label>
+            <p id="settingsFeedback" class="feedback-msg"></p>
+            <button type="submit" class="btn btn-primary">Save Live Store Settings</button>
           </form>
         </div>
       </div>

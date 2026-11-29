@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
+import secrets
 import sqlite3
 import tempfile
 from datetime import datetime, timezone
@@ -30,6 +33,16 @@ def _resolve_db_path() -> Path:
 
 
 DB_PATH = _resolve_db_path()
+
+DEFAULT_SETTINGS: dict[str, str] = {
+    "store_name": "THARUNIKA",
+    "store_subtitle": "WOMEN'S ATELIER",
+    "tagline": "Exclusive Women's Couture & Everyday Elegance",
+    "announcement": "Exclusive Women's Boutique • Complimentary Pan-India Shipping above ₹2,999 • Use code THARUNIKA10 for 10% off",
+    "whatsapp_phone": "919876543210",
+    "support_email": "concierge@tharunika.in",
+    "boutique_address": "Nungambakkam High Road, Chennai, Tamil Nadu",
+}
 
 SEED_PRODUCTS: list[dict[str, Any]] = [
     {
@@ -265,8 +278,42 @@ def init_db() -> None:
                 razorpay_payment_id TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                customer_name TEXT NOT NULL,
+                rating INTEGER NOT NULL,
+                comment TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS inquiries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                topic TEXT NOT NULL DEFAULT 'General Inquiry',
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS subscribers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT UNIQUE NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
+
+        for k, v in DEFAULT_SETTINGS.items():
+            conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         if count == 0:
@@ -299,6 +346,23 @@ def init_db() -> None:
                 )
             conn.commit()
 
+        rev_count = conn.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
+        if rev_count == 0:
+            now = datetime.now(timezone.utc).isoformat()
+            seed_reviews = [
+                (1, "Meenakshi R.", 5, "The crimson zari work is breathtaking in person and the blouse fit was spot-on."),
+                (2, "Divya Sundaram", 5, "Lightweight silk that drapes effortlessly. Received so many compliments at my cousin's wedding."),
+                (3, "Kavya Menon", 5, "Soft blush tone with gorgeous organza dupatta—super comfortable for an entire evening."),
+                (6, "Sneha Krishnan", 5, "Rich midnight velvet with a flattering structured bodice. Arrived neatly packed in 3 days."),
+            ]
+            for pid, cname, rating, comment in seed_reviews:
+                if conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
+                    conn.execute(
+                        "INSERT INTO reviews (product_id, customer_name, rating, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (pid, cname, rating, comment, now),
+                    )
+            conn.commit()
+
 
 def _serialize_product(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
@@ -317,6 +381,29 @@ def _serialize_order(row: sqlite3.Row) -> dict[str, Any]:
     except json.JSONDecodeError:
         data["items"] = []
     return data
+
+
+def get_settings() -> dict[str, str]:
+    result = dict(DEFAULT_SETTINGS)
+    with get_connection() as conn:
+        for row in conn.execute("SELECT key, value FROM settings").fetchall():
+            result[row["key"]] = row["value"]
+    return result
+
+
+def update_settings(payload: dict[str, Any]) -> dict[str, str]:
+    allowed_keys = set(DEFAULT_SETTINGS.keys())
+    with get_connection() as conn:
+        for key, value in payload.items():
+            if key in allowed_keys and value is not None:
+                cleaned = str(value).strip()
+                if cleaned:
+                    conn.execute(
+                        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (key, cleaned),
+                    )
+        conn.commit()
+    return get_settings()
 
 
 def list_products(
@@ -605,3 +692,78 @@ def update_order_status(order_number: str, new_status: str) -> dict[str, Any] | 
             return None
 
     return find_order_by_number(order_number)
+
+
+def list_reviews(product_id: int) -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM reviews WHERE product_id = ? ORDER BY id DESC",
+            (product_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_review(product_id: int, customer_name: str, rating: int, comment: str) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO reviews (product_id, customer_name, rating, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+            (product_id, customer_name, rating, comment, now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM reviews WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def create_inquiry(name: str, email: str, phone: str, topic: str, message: str) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO inquiries (name, email, phone, topic, message, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, email, phone, topic, message, now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM inquiries WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def list_inquiries() -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM inquiries ORDER BY id DESC LIMIT 100").fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_subscriber(email: str) -> bool:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO subscribers (email, created_at) VALUES (?, ?)",
+            (email.lower().strip(), now),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def list_subscribers() -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM subscribers ORDER BY id DESC LIMIT 200").fetchall()
+    return [dict(r) for r in rows]
+
+
+def save_uploaded_image(filename: str, data_url: str) -> str:
+    match = re.match(r"^data:image/(png|jpeg|jpg|webp|svg\+xml);base64,(.+)$", data_url.strip(), re.DOTALL)
+    if not match:
+        raise ValueError("Please upload a valid PNG, JPG, WEBP, or SVG image.")
+
+    mime_ext = match.group(1)
+    ext = "jpg" if mime_ext == "jpeg" else ("svg" if mime_ext == "svg+xml" else mime_ext)
+    raw_bytes = base64.b64decode(match.group(2))
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise ValueError("Image must be smaller than 5 MB.")
+
+    uploads_dir = PROJECT_ROOT / "public" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "", Path(filename).stem)[:24] or "dress"
+    out_name = f"{safe_stem}-{secrets.token_hex(4)}.{ext}"
+    (uploads_dir / out_name).write_bytes(raw_bytes)
+    return f"/uploads/{out_name}"

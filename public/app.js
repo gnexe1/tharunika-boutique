@@ -3,12 +3,16 @@
 
   const state = {
     config: {
-      store_name: "Tharunika",
+      store_name: "THARUNIKA",
+      store_subtitle: "WOMEN'S ATELIER",
       free_shipping_threshold: 2999,
       shipping_fee: 149,
       gst_rate: 5,
       payment_mode: "demo",
       razorpay_key_id: "",
+      whatsapp_phone: "919876543210",
+      support_email: "concierge@tharunika.in",
+      boutique_address: "Nungambakkam High Road, Chennai, Tamil Nadu",
     },
     products: [],
     filters: { category: "All", size: "All", sort: "featured", search: "" },
@@ -101,10 +105,42 @@
     document.getElementById(`${name}Drawer`).hidden = true;
   }
 
-  // ---------- Catalog ----------
+  // ---------- Store Config & Live Branding ----------
+  function applyStoreConfig() {
+    const cfg = state.config;
+    if (cfg.store_name) {
+      document.querySelectorAll(".brand-name").forEach((el) => (el.textContent = cfg.store_name));
+      document.title = `${cfg.store_name} — Exclusive Women's Dress Boutique`;
+    }
+    if (cfg.store_subtitle) {
+      document.querySelectorAll(".brand-sub").forEach((el) => (el.textContent = cfg.store_subtitle));
+    }
+    if (cfg.announcement) {
+      const bar = document.querySelector(".announcement-bar span");
+      if (bar) bar.textContent = cfg.announcement;
+    }
+    if (cfg.boutique_address) {
+      document.querySelectorAll("[data-store-address]").forEach((el) => (el.textContent = cfg.boutique_address));
+    }
+    if (cfg.support_email) {
+      document.querySelectorAll("[data-store-email]").forEach((el) => (el.textContent = cfg.support_email));
+    }
+    if (cfg.whatsapp_phone) {
+      const digits = String(cfg.whatsapp_phone).replace(/[^0-9]/g, "");
+      const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(
+        "Hi! I would love styling or sizing help from " + (cfg.store_name || "Tharunika") + "."
+      )}`;
+      ["whatsappFloatBtn", "whatsappInlineBtn"].forEach((id) => {
+        const a = document.getElementById(id);
+        if (a) a.href = waUrl;
+      });
+    }
+  }
+
   async function loadConfig() {
     try {
       state.config = await api("/api/config");
+      applyStoreConfig();
       const modeText =
         state.config.payment_mode === "razorpay"
           ? "Gateway Status: Live Razorpay Active"
@@ -122,6 +158,7 @@
     }
   }
 
+  // ---------- Catalog ----------
   async function fetchProducts() {
     const params = new URLSearchParams();
     if (state.filters.category !== "All") params.set("category", state.filters.category);
@@ -235,6 +272,21 @@
             </button>
           </div>
         </div>
+      </div>
+      <div class="reviews-block">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h4 style="margin:0">Customer Reviews</h4>
+          <span id="pmReviewSummary" style="font-size:0.84rem;color:var(--ink-muted)">Loading reviews...</span>
+        </div>
+        <div id="pmReviewsList"></div>
+        <form id="pmReviewForm" style="margin-top:14px;display:grid;gap:8px">
+          <div class="form-grid">
+            <label><span>Your Name *</span><input type="text" name="customer_name" required placeholder="e.g. Lakshmi S." /></label>
+            <label><span>Rating</span><select name="rating"><option value="5">★★★★★ (5)</option><option value="4">★★★★☆ (4)</option><option value="3">★★★☆☆ (3)</option><option value="2">★★☆☆☆ (2)</option><option value="1">★☆☆☆☆ (1)</option></select></label>
+          </div>
+          <label><span>Your Review *</span><input type="text" name="comment" required placeholder="Share how the fit and fabric felt..." /></label>
+          <button type="submit" class="btn btn-outline btn-sm" style="width:fit-content">Post Review</button>
+        </form>
       </div>`;
 
     let selectedSize = defaultSize;
@@ -258,7 +310,58 @@
       openCheckout();
     });
 
+    loadProductReviews(p.id);
+    document.getElementById("pmReviewForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.currentTarget);
+      try {
+        await api(`/api/products/${p.id}/reviews`, {
+          method: "POST",
+          body: JSON.stringify({
+            customer_name: fd.get("customer_name"),
+            rating: Number(fd.get("rating") || 5),
+            comment: fd.get("comment"),
+          }),
+        });
+        ev.currentTarget.reset();
+        showToast("Thank you for your review!");
+        loadProductReviews(p.id);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
     openModal("productModal");
+  }
+
+  async function loadProductReviews(productId) {
+    const listEl = document.getElementById("pmReviewsList");
+    const sumEl = document.getElementById("pmReviewSummary");
+    if (!listEl || !sumEl) return;
+    try {
+      const res = await api(`/api/products/${productId}/reviews`);
+      sumEl.textContent = res.count
+        ? `${res.average_rating} ★ (${res.count} review${res.count === 1 ? "" : "s"})`
+        : "No reviews yet";
+      if (!res.reviews.length) {
+        listEl.innerHTML = `<p style="font-size:0.84rem;color:var(--ink-muted)">Be the first to review this dress.</p>`;
+        return;
+      }
+      listEl.innerHTML = res.reviews
+        .map(
+          (r) => `
+          <div class="review-card">
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+              <strong>${escapeHtml(r.customer_name)}</strong>
+              <span class="review-stars">${"★".repeat(r.rating)}${"☆".repeat(5 - r.rating)}</span>
+            </div>
+            <div>${escapeHtml(r.comment)}</div>
+          </div>`
+        )
+        .join("");
+    } catch {
+      sumEl.textContent = "";
+    }
   }
 
   // ---------- Wishlist ----------
@@ -514,7 +617,7 @@
       key: rp.key_id,
       amount: rp.amount,
       currency: rp.currency,
-      name: "Tharunika Women's Atelier",
+      name: state.config.store_name || "Tharunika Women's Atelier",
       description: `Order ${order.order_number}`,
       order_id: rp.id,
       prefill: {
@@ -692,9 +795,11 @@
 
   async function loadAdminData() {
     try {
-      const [ordersData, productsData] = await Promise.all([
-        api("/api/admin/orders", { headers: { "X-Admin-Passcode": state.adminPasscode } }),
+      const hdr = { "X-Admin-Passcode": state.adminPasscode };
+      const [ordersData, productsData, inquiriesData] = await Promise.all([
+        api("/api/admin/orders", { headers: hdr }),
         api("/api/products"),
+        api("/api/admin/inquiries", { headers: hdr }),
       ]);
       const { stats, orders } = ordersData;
       document.getElementById("adminKpis").innerHTML = `
@@ -705,6 +810,8 @@
 
       renderAdminOrders(orders);
       renderAdminProducts(productsData.products || []);
+      renderAdminInquiries(inquiriesData.inquiries || [], inquiriesData.subscribers || []);
+      populateSettingsForm();
     } catch (err) {
       showToast(err.message);
       state.adminPasscode = "";
@@ -779,6 +886,33 @@
           </tbody>
         </table>
       </div>`;
+  }
+
+  function renderAdminInquiries(inquiries, subscribers) {
+    const panel = document.getElementById("adminTabInquiries");
+    if (!panel) return;
+    const inqHtml = inquiries.length
+      ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Topic</th><th>Contact</th><th>Message</th></tr></thead><tbody>${inquiries
+          .map(
+            (i) =>
+              `<tr><td><strong>${escapeHtml(i.name)}</strong></td><td>${escapeHtml(i.topic)}</td><td>${escapeHtml(i.email)}<br/><small>${escapeHtml(i.phone)}</small></td><td>${escapeHtml(i.message)}</td></tr>`
+          )
+          .join("")}</tbody></table></div>`
+      : `<p style="color:var(--ink-muted)">No styling or contact inquiries yet.</p>`;
+    const subHtml = subscribers.length
+      ? `<p style="font-size:0.86rem;color:var(--ink-muted)">${subscribers.map((s) => escapeHtml(s.email)).join(", ")}</p>`
+      : `<p style="color:var(--ink-muted)">No newsletter subscribers yet.</p>`;
+    panel.innerHTML = `<h4 style="margin:0 0 10px">Customer Inquiries (${inquiries.length})</h4>${inqHtml}<h4 style="margin:20px 0 8px">Private List Subscribers (${subscribers.length})</h4>${subHtml}`;
+  }
+
+  function populateSettingsForm() {
+    const form = document.getElementById("storeSettingsForm");
+    if (!form) return;
+    ["store_name", "store_subtitle", "whatsapp_phone", "support_email", "announcement", "boutique_address"].forEach(
+      (field) => {
+        if (form.elements[field]) form.elements[field].value = state.config[field] || "";
+      }
+    );
   }
 
   async function handleAddProduct(event) {
@@ -920,6 +1054,8 @@
         document.getElementById("adminTabOrders").hidden = tab !== "orders";
         document.getElementById("adminTabProducts").hidden = tab !== "products";
         document.getElementById("adminTabAddProduct").hidden = tab !== "addProduct";
+        document.getElementById("adminTabInquiries").hidden = tab !== "inquiries";
+        document.getElementById("adminTabSettings").hidden = tab !== "settings";
         return;
       }
 
@@ -1009,6 +1145,98 @@
       document.getElementById("adminLoginForm").hidden = false;
       document.getElementById("adminWorkspace").hidden = true;
       document.getElementById("adminLogoutBtn").hidden = true;
+    });
+
+    document.getElementById("contactForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const form = ev.currentTarget;
+      const fb = document.getElementById("contactFeedback");
+      const fd = new FormData(form);
+      try {
+        await api("/api/contact", {
+          method: "POST",
+          body: JSON.stringify({
+            name: fd.get("name"),
+            email: fd.get("email"),
+            phone: fd.get("phone"),
+            topic: fd.get("topic"),
+            message: fd.get("message"),
+          }),
+        });
+        form.reset();
+        fb.style.color = "var(--success)";
+        fb.textContent = "Message sent! Our styling concierge will reply shortly.";
+        showToast("Inquiry received.");
+      } catch (err) {
+        fb.style.color = "var(--danger)";
+        fb.textContent = err.message;
+      }
+    });
+
+    document.getElementById("newsletterForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = document.getElementById("newsletterEmail");
+      const fb = document.getElementById("newsletterFeedback");
+      try {
+        const res = await api("/api/newsletter", {
+          method: "POST",
+          body: JSON.stringify({ email: input.value }),
+        });
+        input.value = "";
+        fb.style.color = "var(--success)";
+        fb.textContent = res.already_subscribed
+          ? "You're already on our Private List!"
+          : "Welcome to the Private List!";
+      } catch (err) {
+        fb.style.color = "var(--danger)";
+        fb.textContent = err.message;
+      }
+    });
+
+    document.getElementById("storeSettingsForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fb = document.getElementById("settingsFeedback");
+      const fd = new FormData(ev.currentTarget);
+      const payload = Object.fromEntries(fd.entries());
+      try {
+        await api("/api/admin/settings", {
+          method: "PUT",
+          headers: { "X-Admin-Passcode": state.adminPasscode },
+          body: JSON.stringify(payload),
+        });
+        await loadConfig();
+        fb.style.color = "var(--success)";
+        fb.textContent = "Live store settings saved!";
+        showToast("Store branding & settings updated.");
+      } catch (err) {
+        fb.style.color = "var(--danger)";
+        fb.textContent = err.message;
+      }
+    });
+
+    document.getElementById("productPhotoFile")?.addEventListener("change", async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const msg = document.getElementById("addProductMsg");
+      msg.style.color = "var(--ink-muted)";
+      msg.textContent = "Uploading photo...";
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await api("/api/admin/upload", {
+            method: "POST",
+            headers: { "X-Admin-Passcode": state.adminPasscode },
+            body: JSON.stringify({ filename: file.name, data_url: reader.result }),
+          });
+          document.getElementById("addProductImageUrl").value = res.image_url;
+          msg.style.color = "var(--success)";
+          msg.textContent = "Photo uploaded! Ready to save dress.";
+        } catch (err) {
+          msg.style.color = "var(--danger)";
+          msg.textContent = err.message;
+        }
+      };
+      reader.readAsDataURL(file);
     });
   }
 

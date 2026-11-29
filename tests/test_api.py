@@ -187,6 +187,54 @@ class TharunikaStoreTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(deleted["deleted"])
 
+    def test_reviews_contact_newsletter_and_live_settings(self) -> None:
+        status, revs = handle_api_request("GET", "/api/products/1/reviews")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(revs["count"], 1)
+
+        status, added = handle_api_request(
+            "POST",
+            "/api/products/1/reviews",
+            body={"customer_name": "Anitha V.", "rating": 5, "comment": "Gorgeous silk finish and quick delivery!"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(added["review"]["rating"], 5)
+
+        status, inq = handle_api_request(
+            "POST",
+            "/api/contact",
+            body={
+                "name": "Deepika S.",
+                "email": "deepika@example.com",
+                "phone": "9876543210",
+                "topic": "Bridal Consultation",
+                "message": "Looking for custom blouse tailoring on the Royal Crimson lehenga.",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(inq["inquiry"]["topic"], "Bridal Consultation")
+
+        status, sub = handle_api_request(
+            "POST", "/api/newsletter", body={"email": "deepika@example.com"}
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(sub["subscribed"])
+
+        hdrs = {"X-Admin-Passcode": "tharunika2026"}
+        status, inbox = handle_api_request("GET", "/api/admin/inquiries", headers=hdrs)
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(inbox["inquiries"]), 1)
+        self.assertGreaterEqual(len(inbox["subscribers"]), 1)
+
+        status, updated = handle_api_request(
+            "PUT",
+            "/api/admin/settings",
+            body={"store_name": "THARUNIKA COUTURE"},
+            headers=hdrs,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["settings"]["store_name"], "THARUNIKA COUTURE")
+
 
 if __name__ == "__main__":
     unittest.main()

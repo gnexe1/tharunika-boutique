@@ -101,9 +101,15 @@ def handle_api_request(
 
         if method == "GET" and path == "/api/config":
             cfg = get_razorpay_config()
+            settings = db.get_settings()
             return 200, {
-                "store_name": "Tharunika",
-                "tagline": "Exclusive Women's Couture & Everyday Elegance",
+                "store_name": settings["store_name"],
+                "store_subtitle": settings["store_subtitle"],
+                "tagline": settings["tagline"],
+                "announcement": settings["announcement"],
+                "whatsapp_phone": settings["whatsapp_phone"],
+                "support_email": settings["support_email"],
+                "boutique_address": settings["boutique_address"],
                 "currency": "INR",
                 "currency_symbol": "₹",
                 "free_shipping_threshold": 2999,
@@ -311,6 +317,76 @@ def handle_api_request(
             if not updated:
                 return 404, {"error": "Order not found."}
             return 200, {"order": updated}
+
+        # Product Reviews
+        review_match = re.fullmatch(r"/api/products/(\d+)/reviews", path)
+        if review_match:
+            product_id = int(review_match.group(1))
+            if method == "GET":
+                reviews = db.list_reviews(product_id)
+                avg = round(sum(r["rating"] for r in reviews) / len(reviews), 1) if reviews else 0.0
+                return 200, {"reviews": reviews, "count": len(reviews), "average_rating": avg}
+            if method == "POST":
+                if not db.get_product(product_id):
+                    return 404, {"error": "Product not found."}
+                cname = str(body.get("customer_name", "")).strip()
+                rating = int(body.get("rating", 5))
+                comment = str(body.get("comment", "")).strip()
+                if len(cname) < 2:
+                    raise ValueError("Please enter your name.")
+                if rating < 1 or rating > 5:
+                    raise ValueError("Rating must be between 1 and 5 stars.")
+                if len(comment) < 5:
+                    raise ValueError("Please write a short review (at least 5 characters).")
+                created = db.add_review(product_id, cname, rating, comment)
+                return 201, {"review": created}
+
+        # Public Contact Inquiry & Newsletter
+        if method == "POST" and path == "/api/contact":
+            name = str(body.get("name", "")).strip()
+            email = str(body.get("email", "")).strip()
+            phone = str(body.get("phone", "")).strip()
+            topic = str(body.get("topic", "Custom Tailoring / Styling")).strip()
+            message = str(body.get("message", "")).strip()
+            if len(name) < 2:
+                raise ValueError("Please enter your name.")
+            if not EMAIL_RE.match(email):
+                raise ValueError("Please enter a valid email address.")
+            if len(message) < 8:
+                raise ValueError("Please include a brief message (at least 8 characters).")
+            saved = db.create_inquiry(name, email, phone, topic, message)
+            return 201, {"inquiry": saved}
+
+        if method == "POST" and path == "/api/newsletter":
+            email = str(body.get("email", "")).strip().lower()
+            if not EMAIL_RE.match(email):
+                raise ValueError("Please enter a valid email address.")
+            created = db.add_subscriber(email)
+            return 201, {"subscribed": True, "already_subscribed": not created}
+
+        # Admin: Live Store Settings, Inquiries & Image Upload
+        if method == "PUT" and path == "/api/admin/settings":
+            if not _is_admin(norm_headers):
+                return 401, {"error": "Invalid admin passcode."}
+            updated_settings = db.update_settings(body)
+            return 200, {"settings": updated_settings}
+
+        if method == "GET" and path == "/api/admin/inquiries":
+            if not _is_admin(norm_headers):
+                return 401, {"error": "Invalid admin passcode."}
+            return 200, {
+                "inquiries": db.list_inquiries(),
+                "subscribers": db.list_subscribers(),
+            }
+
+        if method == "POST" and path == "/api/admin/upload":
+            if not _is_admin(norm_headers):
+                return 401, {"error": "Invalid admin passcode."}
+            image_url = db.save_uploaded_image(
+                str(body.get("filename", "dress.png")),
+                str(body.get("data_url", "")),
+            )
+            return 201, {"image_url": image_url}
 
         return 404, {"error": f"Route not found: {method} {path}"}
 
